@@ -1,7 +1,6 @@
 """装配网关的公共入口、受保护的管理接口和事件源接入入口。"""
 
 import os
-import sqlite3
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, FastAPI, Request
@@ -10,7 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, channels, events, sources
+from . import auth, channels, events, logs, sources
 from .store import Store
 
 
@@ -22,11 +21,6 @@ def create_app() -> FastAPI:
     """创建单机应用；从 GATEWAY_HOME 加载持久化状态，存储异常时启动失败。"""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     store = app.state.store = Store(Path(os.getenv('GATEWAY_HOME', 'runtime')))
-
-    @app.exception_handler(sqlite3.OperationalError)
-    async def unavailable(request, exc):
-        # 包括提交阶段的存储故障；不向上报方暴露路径或数据库细节。
-        return JSONResponse({'detail': '存储暂不可用，请稍后重试'}, status_code=503)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_input(request, exc):
@@ -68,6 +62,8 @@ def create_app() -> FastAPI:
     events.process_pending(store)
     admin.include_router(events.admin)
     hooks.include_router(sources.hooks)
+    logs.install(app)
+    admin.include_router(logs.admin)
 
     @admin.get('/settings')
     def settings():

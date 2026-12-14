@@ -177,6 +177,7 @@ def test_browser_channel_form(serve, tmp_path):
         page.get_by_label('管理员账号').fill(ACCOUNT['username'])
         page.get_by_label('密码', exact=True).fill(ACCOUNT['password'])
         page.get_by_role('button', name='登录', exact=True).click()
+        page.get_by_role('link', name='投递渠道', exact=True).click(timeout=4000)
         page.get_by_role('button', name='新增 Webhook').click(timeout=4000)
         page.get_by_label('渠道名称').fill('运维机器人')
         page.get_by_label('接收地址').fill(url)

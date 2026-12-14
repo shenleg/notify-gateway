@@ -97,6 +97,6 @@ def _receive(source_id: str, request: Request, tasks: BackgroundTasks, body: byt
         if not row:
             raise HTTPException(503, '事件源凭据不可用')
         event = _PARSERS[source['type']](request.headers, body, row['secret'])
-        receipt = events.accept(db, source_id, event)
+        receipt = events.accept(db, source_id, event, request.app.state.sensitive_fields)
     tasks.add_task(events.process_pending, store)
     return receipt

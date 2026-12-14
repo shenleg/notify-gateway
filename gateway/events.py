@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Request
 
+from .logs import redact
 from .store import Store
 
 admin = APIRouter()
@@ -22,15 +23,17 @@ def initialize(db: sqlite3.Connection) -> None:
     db.execute("CREATE INDEX IF NOT EXISTS pending_events ON events(status) WHERE status='pending'")
 
 
-def accept(db: sqlite3.Connection, source_id: str, event: dict) -> dict:
-    """在调用方事务 db 中登记可信实例 source_id 的业务事件，返回接收回执；写入失败透传。"""
+def accept(db: sqlite3.Connection, source_id: str, event: dict, sensitive_fields: list[str]) -> dict:
+    """在 db 事务中登记 source_id 的事件，按 sensitive_fields 脱敏并返回回执；写入失败透传。"""
+    # 用原始业务身份去重，只把脱敏后的信封写入处理记录，避免不同事件因字段遮蔽而合并。
+    envelope = json.dumps(redact(event, sensitive_fields))
     # 重投只增加计数，不替换初次收到的内容、追踪 ID 或处理状态。
     row = db.execute('''INSERT INTO events(trace_id, source_id, event_id, received_at, envelope)
                         VALUES (?, ?, ?, ?, ?)
                         ON CONFLICT(source_id, event_id) DO UPDATE SET duplicates=duplicates+1
                         RETURNING trace_id, duplicates''',
                      (uuid4().hex, source_id, event['event_id'], datetime.now(UTC).isoformat(),
-                      json.dumps(event))).fetchone()
+                      envelope)).fetchone()
     return {'trace_id': row['trace_id'], 'duplicate': row['duplicates'] > 0}
 
 

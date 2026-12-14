@@ -121,6 +121,28 @@ def test_push_record(serve, tmp_path):
         assert client.get(_EVENTS).status_code == 401
 
 
+def test_event_redaction_before_storage(serve, tmp_path):
+    """事件和诊断按同一配置在落盘前脱敏，不影响验签、去重和其他业务字段。"""
+    with serve() as client:
+        _login(client, tmp_path)
+        source = _create(client)
+        endpoint = '/api/admin/logs/settings'
+        client.put(endpoint, json={'sensitive_fields': ['Message', 'login', 'actor']}).raise_for_status()
+        payload = _PUSH | {'head_commit': {'message': 'private-commit'}, 'sender': {'login': 'private-login'}}
+        receipt = _push(client, source, payload=payload).raise_for_status().json()
+        assert _push(client, source, payload=payload).json() == {'trace_id': receipt['trace_id'], 'duplicate': True}
+        # 移除规则后重读，排除只在响应序列化时遮蔽、实际仍存明文的实现。
+        client.put(endpoint, json={'sensitive_fields': []}).raise_for_status()
+        [event] = _records(client)
+        assert event['actor'] == event['data']['sender']['login'] == '***'
+        assert event['data']['head_commit']['message'] == '***'
+        assert event['repository'] == 'lab/game' and event['duplicates'] == 1
+        for folder in ('data', 'logs'):
+            for path in (tmp_path / folder).glob('*'):
+                contents = path.read_bytes()
+                assert b'private-commit' not in contents and b'private-login' not in contents
+
+
 def test_source_isolation_and_rotation(serve, tmp_path):
     """拒绝串用密钥、空签名、停用和旧密钥，其他实例及重新启用不受影响。"""
     with serve() as client:
@@ -222,6 +244,10 @@ def test_receive_storage_failure(serve, tmp_path):
         finally:
             data.chmod(mode)
         assert not _records(client)
+        # 入站返回可重试的 503 时，管理员仍能在独立日志中定位故障。
+        error = client.get('/api/admin/logs/system').raise_for_status().json()[-1]
+        assert f'POST /hooks/{source} · HTTP 503' in error['message']
+        assert 'OperationalError' in error['message'] and _SECRET not in error['message']
         assert not _push(client, source).raise_for_status().json()['duplicate']
 
 
@@ -236,6 +262,7 @@ def test_source_form_and_records(serve, tmp_path):
         page.get_by_label('管理员账号').fill(_ACCOUNT['username'])
         page.get_by_label('密码', exact=True).fill(_ACCOUNT['password'])
         page.get_by_role('button', name='登录', exact=True).click()
+        page.get_by_role('link', name='事件源', exact=True).click(timeout=4000)
         for name, secret in [('研发', _SECRET), ('测试', 'fictional-source-beta')]:
             page.get_by_label('实例名称', exact=True).fill(name, timeout=4000)
             page.get_by_label('Webhook 密钥', exact=True).fill(secret)
@@ -259,6 +286,8 @@ def test_source_form_and_records(serve, tmp_path):
         assert new not in page.content()
         receipt = _push(client, one['id'], new).raise_for_status().json()
         _records(client)
+        page.get_by_role('link', name='事件记录', exact=True).click(timeout=4000)
+        expect(page.get_by_label('实例名称', exact=True)).to_have_count(0)
         page.get_by_role('button', name='刷新事件').click()
         expect(page.get_by_text('lab/game', exact=True)).to_be_visible()
         page.get_by_text('查看详情', exact=True).click()

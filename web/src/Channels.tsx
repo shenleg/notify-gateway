@@ -40,7 +40,7 @@ export function Channels() {
 
   return <section className="channels">
     <div className="channel-row">
-      <h2>投递渠道</h2>
+      <h2>出站 Webhook</h2>
       {!editing && <button disabled={busy} onClick={() => edit(empty)}>新增 Webhook</button>}
     </div>
     {error && <p role="alert">{error}</p>}

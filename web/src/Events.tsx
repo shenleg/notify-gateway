@@ -28,7 +28,7 @@ export function Events() {
   useEffect(() => { void refresh(); }, []);
   return <section className="events">
     <div className="source-heading">
-      <h2>事件记录</h2>
+      <h2>最近接收</h2>
       <button className="plain" onClick={refresh} disabled={busy}>刷新事件</button>
     </div>
     {error && <p role="alert">{error}</p>}
