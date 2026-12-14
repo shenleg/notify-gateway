@@ -5,6 +5,7 @@ import sqlite3
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
+from . import templates
 from .config_schema import ConfigError
 
 admin = APIRouter(prefix='/rules')
@@ -18,10 +19,12 @@ class PushRule(BaseModel, extra='forbid', str_strip_whitespace=True):
     repository: str = ''
     branch: str = 'main'
     channel_id: str = ''
+    template_id: str | None = None
 
 
 def validate_rule(rule: PushRule, config: dict) -> None:
     """核对 rule 对 config 的引用；通过时无返回值，缺少必要绑定时抛出 ValueError。"""
+    templates.resolve(config, rule.template_id)
     if not rule.enabled:
         return
     if not any(s['id'] == rule.source_id and s['type'] == 'gitea' for s in config['sources']):
@@ -56,7 +59,7 @@ def evaluate(event: dict, config: dict) -> tuple[str | None, str]:
 @admin.get('/push')
 def _get(request: Request):
     config = request.app.state.store.read_config()
-    return PushRule(**config.get('push_rule', {}))
+    return PushRule(**config.get('push_rule', {})).model_dump(exclude_none=True)
 
 
 @admin.put('/push')
@@ -67,6 +70,6 @@ def _save(request: Request, rule: PushRule):
         previous = config.get('push_rule', {}).get('enabled', False)
         action = 'rule.enable' if rule.enabled else 'rule.disable'
         store.audit(db, request.state.actor, action if previous != rule.enabled else 'rule.update')
-        config['push_rule'] = rule.model_dump()
+        config['push_rule'] = rule.model_dump(exclude_none=True)
         store.write_config(config)
-    return rule
+    return config['push_rule']

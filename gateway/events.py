@@ -51,7 +51,14 @@ def process_pending(store: Store) -> None:
                 channel = next((c for c in config['channels'] if c['id'] == channel_id), None)
                 if channel and channel['enabled']:
                     # 事件结算与队列入库不可拆分，否则两者之间强停会漏发或重复建任务。
-                    deliveries.enqueue(db, row['trace_id'], channel_id, channel['url'], templates.render(event))
+                    template_id = config['push_rule'].get('template_id')
+                    try:
+                        message = templates.render_message(event, config, template_id, channel['type'])
+                    except templates.TemplateError as exc:
+                        # 缺字段只影响该次命中，不能让整批待处理事件不断回滚。
+                        reason += f'，模板渲染失败：{exc}'
+                    else:
+                        deliveries.enqueue(db, row['trace_id'], channel_id, channel['url'], message.body)
                 else:
                     reason += '，渠道不存在或未启用'
             db.execute('UPDATE events SET status=?, reason=? WHERE trace_id=?',

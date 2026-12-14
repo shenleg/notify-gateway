@@ -3,19 +3,21 @@ import { useEffect, useState } from 'react';
 import { api } from './api';
 
 type Instance = { id: string; name: string; type: string; enabled: boolean };
-type Rule = { enabled: boolean; source_id: string; repository: string; branch: string; channel_id: string };
+type Rule = { template_id?: string; enabled: boolean; source_id: string; repository: string; branch: string; channel_id: string };
 
 /** 返回推送规则表单，无需参数；加载或保存失败在页面显示错误。 */
 export function Rules() {
   const [sources, setSources] = useState<Instance[]>([]);
   const [channels, setChannels] = useState<(Instance & { url: string })[]>([]);
+  const [templates, setTemplates] = useState<{ id: string; name: string }[]>([]);
   const [rule, setRule] = useState<Rule>();
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
     Promise.all([api<Instance[]>('admin/sources'), api<(Instance & { url: string })[]>('admin/channels'),
-      api<Rule>('admin/rules/push')]).then(([sources, channels, rule]) => {
+      api<Rule>('admin/rules/push'), api<typeof templates>('admin/templates')]).then(([sources, channels, rule, items]) => {
+      setTemplates(items);
       setSources(sources.filter(s => s.type === 'gitea'));
       setChannels(channels.filter(c => c.type === 'webhook'));
       setRule(rule);
@@ -46,6 +48,11 @@ export function Rules() {
         onChange={e => setRule({ ...rule, channel_id: e.target.value })}>
         <option value="">请选择 Webhook 实例</option>
         {channels.map(c => <option key={c.id} value={c.id}>{c.name}{!c.enabled && '（已停用）'} · {c.url}</option>)}
+      </select></label>
+      <label>消息模板<select value={rule.template_id || ''} disabled={busy}
+        onChange={e => setRule({ ...rule, template_id: e.target.value })}>
+        <option value="">自动选择</option>
+        {templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
       </select></label>
       <label className="rule-enable"><input type="checkbox" checked={rule.enabled} disabled={busy}
         onChange={e => setRule({ ...rule, enabled: e.target.checked })} />启用规则</label>
