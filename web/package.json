@@ -1,0 +1,17 @@
+{
+  "name": "notify-gateway-web",
+  "private": true,
+  "scripts": {
+    "build": "tsc --noEmit --strict --target ES2022 --module ESNext --moduleResolution bundler --jsx react-jsx src/main.tsx && esbuild src/main.tsx src/app.css --bundle --jsx=automatic --minify --outdir=dist --entry-names=[name]"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "esbuild": "0.28.2",
+    "typescript": "6.0.3"
+  }
+}

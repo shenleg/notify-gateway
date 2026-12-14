@@ -1,0 +1,18 @@
+# 联网主机：docker build -t notify-gateway:local . && docker save -o gateway.tar notify-gateway:local
+# 内网主机：携带本文件与 gateway.tar，docker load -i gateway.tar && docker compose up -d --wait
+# 默认只监听本机；远程管理请在受信的 HTTPS 反向代理后使用，保留原 Host 和协议。
+# 非 root 运行时先创建可写的 runtime 目录，并导出 GATEWAY_USER="$(id -u):$(id -g)"。
+# 首次打开 http://127.0.0.1:8080，从宿主机 runtime/credentials/bootstrap 读取一次性凭据。
+# 升级重建保留整个 runtime，不单独替换 credentials 或 data。外置 Adapter 放在 adapters 目录。
+services:
+  gateway:
+    image: notify-gateway:local
+    pull_policy: never
+    user: "${GATEWAY_USER:-0:0}"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "${GATEWAY_BIND:-127.0.0.1:8080}:8080"
+    volumes:
+      - "${GATEWAY_DIR:-./runtime}:/runtime"
+      - "${GATEWAY_ADAPTERS:-./adapters}:/adapters:ro"

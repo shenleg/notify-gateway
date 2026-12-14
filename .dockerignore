@@ -1,0 +1,8 @@
+# 白名单构建上下文，不能把宿主数据、密钥或本地依赖发给构建器。
+**
+!requirements.txt
+!gateway/**
+gateway/**/__pycache__/
+!web/package*.json
+!web/index.html
+!web/src/**

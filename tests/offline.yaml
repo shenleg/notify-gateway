@@ -1,0 +1,5 @@
+# 必须在隔离网络中验收；使用容器内回环地址，宿主机无需暴露测试端口。
+services:
+  gateway:
+    network_mode: none
+    ports: !reset []

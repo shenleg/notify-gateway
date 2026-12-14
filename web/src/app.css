@@ -1,0 +1,44 @@
+/* 管理入口、表单与操作记录；使用内网主机本地字体。 */
+* { box-sizing: border-box; }
+body { margin: 0; background: #f3f6fa; color: #14263b; font: 15px/1.6 system-ui, sans-serif; }
+h1, h2 { margin: 0 0 20px; line-height: 1.35; }
+h1 { font-size: 26px; }
+h2 { font-size: 18px; }
+p { color: #52647a; margin: 0 0 24px; }
+code { color: #134c88; overflow-wrap: anywhere; }
+.access { min-height: 100svh; display: grid; place-items: center; padding: 20px; }
+section { background: white; border: 1px solid #dee5ed; padding: 28px; border-radius: 14px; }
+.access section { width: min(440px, 100%); box-shadow: 0 12px 48px #1039670d; padding: 36px; }
+.brand { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 650; overflow-wrap: anywhere; }
+.brand i { width: 28px; height: 28px; flex: none; background: #1555ab; border-radius: 8px; display: grid; place-items: center; }
+.brand i::before { content: ''; width: 13px; height: 9px; border: 2px solid white; border-radius: 3px; transform: skewY(-15deg); }
+.access .brand { margin-bottom: 32px; }
+form { display: flex; flex-direction: column; gap: 18px; }
+label { display: grid; gap: 6px; font-weight: 550; }
+input, button { border-radius: 7px; font: inherit; min-height: 44px; padding: 9px 14px; }
+input { border: 1px solid #bcc9d7; width: 100%; min-width: 0; font-weight: 400; }
+:focus-visible { outline: 3px solid #81baf9; outline-offset: 2px; }
+button { cursor: pointer; background: #154fa0; color: white; border: none; font-weight: 600; }
+button:hover { background: #113e7d; }
+button:disabled { opacity: .55; cursor: default; }
+.access button { margin-top: 8px; width: 100%; }
+.admin { max-width: 940px; padding: 0 20px; margin: auto; }
+header { display: flex; align-items: center; gap: 16px; padding: 18px 0; border-bottom: 1px solid #d4dde8; margin-bottom: 32px; }
+header span { margin-left: auto; overflow-wrap: anywhere; color: #52647a; }
+.plain { background: none; color: #154fa0; padding: 0; flex: none; }
+.plain:hover { background: none; text-decoration: underline; }
+.admin section { margin-bottom: 24px; }
+.admin form { flex-direction: row; align-items: end; }
+.admin label { flex: 1; }
+table { border-collapse: collapse; width: 100%; text-align: left; font-size: 14px; }
+th { color: #52647a; font-weight: 550; }
+td, th { padding: 12px 6px; border-top: 1px solid #e3e8ef; overflow-wrap: anywhere; }
+.success { color: #077353; }
+.failed, [role=alert] { color: #b1282e; }
+@media (max-width: 560px) {
+  section, .access section { padding: 20px; }
+  .admin form { flex-direction: column; align-items: stretch; }
+  td, th { padding: 10px 3px; }
+  td:first-child { width: 35%; }
+  td:last-child { width: 3em; }
+}

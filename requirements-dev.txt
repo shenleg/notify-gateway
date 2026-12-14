@@ -1,0 +1,5 @@
+# 仅在联网开发机运行的行为测试。
+-r requirements.txt
+httpx==0.29.0
+pytest==9.2.0
+playwright==1.66.0

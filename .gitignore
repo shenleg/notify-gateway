@@ -1,0 +1,20 @@
+# 本地依赖、构建产物与编辑器状态
+.venv/
+.local/
+__pycache__/
+.pytest_cache/
+node_modules/
+web/dist/
+.idea/
+.vscode/
+.DS_Store
+.claude/worktrees/
+
+# 宿主机数据、凭据和离线交付包
+/runtime/
+/adapters/
+.env
+.env.*
+*.sqlite3*
+*.log
+*.tar
