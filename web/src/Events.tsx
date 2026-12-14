@@ -11,12 +11,13 @@ type RecordEntry = {
 
 type Delivery = {
   notification_id: string; delivery_id: string; channel_id: string; address: string;
-  message: string; status: string; created_at: string;
-  attempts: { id: number; started_at: string; detail: string | null; http_status: number | null }[];
+  message: string; status: string; created_at: string; next_retry_at: string | null;
+  attempts: { id: number; started_at: string; finished_at: string | null; status: string;
+    detail: string | null; http_status: number | null }[];
 };
 const outcomes: Record<string, string> = {
   pending: '待发送', sending: '发送中', success: '发送成功', unknown: '结果未知',
-  permanent: '发送失败', temporary: '暂时失败', connection_error: '连接失败',
+  permanent: '永久失败', temporary: '暂时失败', connection_error: '连接失败', failed: '最终失败',
 };
 
 function Deliveries({ entry }: { entry: RecordEntry }) {
@@ -40,9 +41,15 @@ function Deliveries({ entry }: { entry: RecordEntry }) {
       <dt>接收地址</dt><dd>{task.address}</dd>
       <dt>消息正文</dt><dd className="delivery-message">{task.message}</dd>
       <dt>创建时间</dt><dd>{new Date(task.created_at).toLocaleString('zh-CN')}</dd>
+      {task.next_retry_at && <>
+        <dt>下次重试</dt><dd><time dateTime={task.next_retry_at}>{new Date(task.next_retry_at).toLocaleString('zh-CN')}</time></dd>
+      </>}
     </dl>
     {task.attempts.map((attempt, index) => <p key={attempt.id}>
-      第 {index + 1} 次尝试 · {new Date(attempt.started_at).toLocaleString('zh-CN')} · {attempt.detail || '发送中'}
+      第 {index + 1} 次尝试 · {new Date(attempt.started_at).toLocaleString('zh-CN')}
+      {attempt.finished_at && ` 至 ${new Date(attempt.finished_at).toLocaleString('zh-CN')}`}
+      {' · '}{outcomes[attempt.status]}
+      {attempt.detail && attempt.detail !== outcomes[attempt.status] && ` · ${attempt.detail}`}
       {attempt.http_status && ` · HTTP ${attempt.http_status}`}
     </p>)}
   </div>);
