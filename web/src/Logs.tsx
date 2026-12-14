@@ -7,6 +7,7 @@ type AccessEntry = { id: number; time: string; method: string; path: string; sta
 const actions: Record<string, string> = {
   'person.create': '新增人员', 'person.update': '修改人员',
   'source.create': '添加事件源', 'source.rotate': '更换事件源密钥',
+  'source.update': '修改事件源设置',
   'source.enable': '启用事件源', 'source.disable': '停用事件源',
   channel_create: '新增渠道', channel_update: '修改渠道', channel_test: '测试发送',
   setup: '初始化网关', login: '登录', logout: '退出', settings: '修改网关名称', log_settings: '修改日志脱敏字段',

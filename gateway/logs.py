@@ -72,8 +72,8 @@ def _save_settings(request: Request, settings: _Settings):
     return {'sensitive_fields': fields}
 
 
-def install(app: FastAPI) -> None:
-    """为 app 初始化独立运行日志并安装访问记录；目录或数据库异常透传。"""
+def install(app: FastAPI, startup_errors: Iterable[str] = ()) -> None:
+    """为 app 初始化访问记录并保存安全的启动诊断 startup_errors；目录或数据库异常透传。"""
     home = app.state.store.home
     config = app.state.store.read_config()
     app.state.sensitive_fields = _Settings(sensitive_fields=config.get('sensitive_fields', [])).sensitive_fields
@@ -86,6 +86,8 @@ def install(app: FastAPI) -> None:
         started = datetime.now(UTC).isoformat()
         db.execute('INSERT INTO system(time, level, message) VALUES (?, ?, ?)',
                    (started, 'INFO', '网关启动'))
+        db.executemany('INSERT INTO system(time, level, message) VALUES (?, ?, ?)',
+                       [(started, 'ERROR', message) for message in startup_errors])
         # 保留离线部署的文本启动标记，与管理界面使用同一时间戳。
         with (home / 'logs/system.log').open('a') as log:
             log.write(f'{started} 网关启动\n')

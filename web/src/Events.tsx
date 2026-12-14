@@ -4,9 +4,9 @@ import { api } from './api';
 
 type RecordEntry = {
   source_id: string; event_id: string; trace_id: string; type: string;
-  received_at: string; actor: string; repository: string; branch: string | null;
+  received_at: string; actor: string | null; repository?: string; branch?: string | null;
   status: string; reason: string | null; duplicates: number;
-  data: { ref: string; before: string; after: string; head_commit?: { timestamp?: string } };
+  data: { ref?: string; before?: string; after?: string; head_commit?: { timestamp?: string } };
 };
 
 /** 返回事件列表及业务详情，无需参数；管理接口不可用时保留已加载记录并提示。 */
@@ -35,10 +35,10 @@ export function Events() {
     {!error && !busy && !entries.length && <p>暂无事件</p>}
     {entries.map(entry => <article key={entry.trace_id}>
       <div className="source-heading">
-        <h3>{entry.repository}</h3>
+        <h3>{entry.repository || entry.type}</h3>
         <span>{entry.status === 'unmatched' ? '未匹配' : '待处理'}</span>
       </div>
-      <div>{names[entry.source_id] || entry.source_id} · {entry.actor} · {entry.branch || entry.data.ref}</div>
+      <div>{names[entry.source_id] || entry.source_id} · {entry.actor || '未知操作人'}{entry.repository && ` · ${entry.branch || entry.data.ref}`}</div>
       <p>接收于 {new Date(entry.received_at).toLocaleString('zh-CN')} · 重复上报 {entry.duplicates} 次</p>
       <details>
         <summary>查看详情</summary>
@@ -48,10 +48,12 @@ export function Events() {
           <dt>追踪 ID</dt><dd>{entry.trace_id}</dd>
           <dt>事件标识</dt><dd>{entry.event_id}</dd>
           <dt>事件源实例</dt><dd>{entry.source_id}</dd>
-          <dt>引用</dt><dd>{entry.data.ref}</dd>
-          <dt>变更前</dt><dd>{entry.data.before}</dd>
-          <dt>变更后</dt><dd>{entry.data.after}</dd>
-          <dt>提交时间</dt><dd>{entry.data.head_commit?.timestamp || '未提供'}</dd>
+          {entry.repository ? <>
+            <dt>引用</dt><dd>{entry.data.ref}</dd>
+            <dt>变更前</dt><dd>{entry.data.before}</dd>
+            <dt>变更后</dt><dd>{entry.data.after}</dd>
+            <dt>提交时间</dt><dd>{entry.data.head_commit?.timestamp || '未提供'}</dd>
+          </> : <><dt>业务字段</dt><dd><pre>{JSON.stringify(entry.data, null, 2)}</pre></dd></>}
         </dl>
       </details>
     </article>)}

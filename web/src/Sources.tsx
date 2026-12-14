@@ -1,11 +1,22 @@
-// 管理独立 Gitea 实例；密钥只从当前表单提交，不保存在组件状态中。
+// 管理内置及外置事件源实例；密钥只从当前表单提交，不保存在组件状态中。
 import { useEffect, useState } from 'react';
 import { api } from './api';
+import { AdapterForm, type Manifest } from './AdapterForm';
 
-type Source = { id: string; type: string; name: string; enabled: boolean };
+type Source = { id: string; type: string; name: string; enabled: boolean; settings?: Record<string, string> };
+type Fields = Record<string, string>;
+type SourceManifest = Manifest & { events: Fields; rule_fields: Fields; template_variables: Fields };
+type Catalog = { adapters: SourceManifest[]; errors: Fields };
+
+function Descriptions({ title, fields }: { title: string; fields: Fields }) {
+  return <div><strong>{title}</strong>
+    {Object.entries(fields).map(([key, description]) => <div key={key}><code>{key}</code> · {description}</div>)}
+  </div>;
+}
 
 /** 展示实例、接入说明和配置表单；无需参数，返回管理区域，请求错误就地提示。 */
 export function Sources() {
+  const [catalog, setCatalog] = useState<Catalog>({ adapters: [], errors: {} });
   const [items, setItems] = useState<Source[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -21,54 +32,97 @@ export function Sources() {
     } catch (err) { setError((err as Error).message); }
     finally { setBusy(false); }
   }
-  useEffect(() => { void run(); }, []);
+  useEffect(() => { void run(async () => setCatalog(await api<Catalog>('admin/sources/adapters'))); }, []);
 
-  return <section className="sources">
-    <h2>Gitea 事件源</h2>
-    <form onSubmit={event => {
-      event.preventDefault();
-      const form = event.currentTarget;
-      const fields = Object.fromEntries(new FormData(form));
-      void run(async () => {
-        await api('admin/sources', 'POST', { type: 'gitea', ...fields });
-        form.reset();
-      });
-    }}>
-      <label>实例名称<input name="name" required maxLength={64} /></label>
-      <label>Webhook 密钥<input name="secret" required type="password" maxLength={512} autoComplete="new-password" /></label>
-      <button disabled={busy}>添加事件源</button>
-    </form>
+  async function save(path: string, method: string, values: object) {
+    setBusy(true);
+    try {
+      await api(path, method, values);
+      setItems(await api<Source[]>('admin/sources'));
+    } finally { setBusy(false); }
+  }
+
+  return <>
+    {Object.keys(catalog.errors).length > 0 && <section className="sources">
+      <h2>外置来源加载异常</h2>
+      {Object.entries(catalog.errors).map(([folder, message]) => <p className="failed" key={folder}>
+        {folder} · {message}
+      </p>)}
+    </section>}
+    {catalog.adapters.map(adapter => <section key={adapter.id} className="sources" aria-label={adapter.name}>
+      <h2>{adapter.name} · {adapter.version}</h2>
+      <p><code>{adapter.id}</code> · 接口 v{adapter.api_version} · 新实例默认停用</p>
+      <details>
+        <summary>字段与示例</summary>
+        <Descriptions title="支持事件" fields={adapter.events} />
+        <Descriptions title="规则字段" fields={adapter.rule_fields} />
+        <Descriptions title="模板变量" fields={adapter.template_variables} />
+        <pre>{JSON.stringify(adapter.example, null, 2)}</pre>
+      </details>
+      <AdapterForm manifest={adapter} submit="添加事件源" busy={busy}
+        save={(name, settings) => save('admin/sources', 'POST', { name, type: adapter.id, settings })} />
+    </section>)}
+    <section className="sources">
+      <h2>Gitea 事件源</h2>
+      <form onSubmit={event => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const fields = Object.fromEntries(new FormData(form));
+        void run(async () => {
+          await api('admin/sources', 'POST', { type: 'gitea', ...fields });
+          form.reset();
+        });
+      }}>
+        <label>实例名称<input name="name" required maxLength={64} /></label>
+        <label>Webhook 密钥<input name="secret" required type="password" maxLength={512} autoComplete="new-password" /></label>
+        <button disabled={busy}>添加事件源</button>
+      </form>
+    </section>
     {error && <p role="alert">{error}</p>}
-    {items.map(source => {
-      const path = `admin/sources/${source.id}`;
-      return <article key={source.id} aria-label={source.name}>
-        <div className="source-heading">
-          <h3>{source.name}</h3>
-          <span className={source.enabled ? 'success' : ''}>{source.enabled ? '已启用' : '已停用'}</span>
-          <button className="plain" disabled={busy} onClick={() => run(async () => {
-            await api(path, 'PATCH', { enabled: !source.enabled });
-          })}>{source.enabled ? '停用' : '启用'}</button>
-        </div>
-        <code>{location.origin}/hooks/{source.id}</code>
-        <p>在 Gitea 添加原生 Webhook，选择 POST、<code>application/json</code> 和 Push 事件，填写与此实例一致的密钥。</p>
-        <details>
-          <summary>更换密钥</summary>
-          <form onSubmit={event => {
-            event.preventDefault();
-            const form = event.currentTarget;
-            const secret = new FormData(form).get('secret');
-            void run(async () => {
-              await api(path, 'PATCH', { secret });
-              form.reset();
-              setRotated(source.id);
-            });
-          }}>
-            <label>新密钥<input name="secret" required type="password" maxLength={512} autoComplete="new-password" /></label>
-            <button disabled={busy}>保存密钥</button>
-          </form>
-          {rotated === source.id && <span role="status" className="success">密钥已更换</span>}
-        </details>
-      </article>;
-    })}
-  </section>;
+    {items.length > 0 && <section className="sources">
+      <h2>已配置的事件源</h2>
+      {items.map(source => {
+        const adapter = catalog.adapters.find(entry => entry.id === source.type);
+        const missing = !adapter && source.type !== 'gitea';
+        const path = `admin/sources/${source.id}`;
+        return <article key={source.id} aria-label={source.name}>
+          <div className="source-heading">
+            <h3>{source.name}</h3>
+            <span className={source.enabled ? 'success' : ''}>{source.enabled ? '已启用' : '已停用'}</span>
+            <button className="plain" disabled={busy || (missing && !source.enabled)} onClick={() => run(async () => {
+              await api(path, 'PATCH', { enabled: !source.enabled });
+            })}>{source.enabled ? '停用' : '启用'}</button>
+          </div>
+          <code>{location.origin}/hooks/{source.id}</code>
+          {missing ? <p className="failed">{source.type} 未加载</p> : adapter ? <>
+            <p>{adapter.name} · {adapter.version}</p>
+            <details>
+              <summary>编辑设置</summary>
+              <AdapterForm manifest={adapter} initial={source.settings} submit="保存设置" busy={busy}
+                save={(_, settings) => save(path, 'PATCH', { settings })} />
+            </details>
+          </> : <>
+            <p>在 Gitea 添加原生 Webhook，选择 POST、<code>application/json</code> 和 Push 事件，填写与此实例一致的密钥。</p>
+            <details>
+              <summary>更换密钥</summary>
+              <form onSubmit={event => {
+                event.preventDefault();
+                const form = event.currentTarget;
+                const secret = new FormData(form).get('secret');
+                void run(async () => {
+                  await api(path, 'PATCH', { secret });
+                  form.reset();
+                  setRotated(source.id);
+                });
+              }}>
+                <label>新密钥<input name="secret" required type="password" maxLength={512} autoComplete="new-password" /></label>
+                <button disabled={busy}>保存密钥</button>
+              </form>
+              {rotated === source.id && <span role="status" className="success">密钥已更换</span>}
+            </details>
+          </>}
+        </article>;
+      })}
+    </section>}
+  </>;
 }
