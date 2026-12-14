@@ -22,3 +22,5 @@
 .rules .rule-enable { display: flex; align-items: center; gap: 10px; }
 .rule-enable input { width: 18px; min-height: 18px; }
 .rules p { margin: 14px 0 0; }
+.inbound :is(p, .wide) { grid-column: 1 / -1; }
+.inbound textarea { width: 100%; min-width: 0; border: 1px solid #bcc9d7; padding: 10px; border-radius: 7px; resize: vertical; font: 14px/1.5 monospace; }
