@@ -55,6 +55,17 @@ class Store:
         with (home / 'logs/system.log').open('a') as log:
             log.write(f'{datetime.now(UTC).isoformat()} 网关启动\n')
 
+    def read_config(self) -> dict:
+        """返回当前普通配置；读取或 YAML 解析失败透传。"""
+        return yaml.safe_load(self.config_path.read_text())
+
+    def write_config(self, config: dict) -> None:
+        """在调用方写事务内原子替换普通配置；序列化或文件异常透传。"""
+        # 所有表单在获得同一把写锁后才读配置，避免并发更新覆盖其他分区。
+        pending = self.config_path.with_suffix('.pending')
+        pending.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
+        pending.replace(self.config_path)
+
     @contextmanager
     def transaction(self, *, write: bool = True) -> Iterator[sqlite3.Connection]:
         """提供本次操作的独立连接；写操作先获锁，异常时回滚并透传。"""

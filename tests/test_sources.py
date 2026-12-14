@@ -1,0 +1,268 @@
+"""从真实网关入口验证 Gitea 实例配置、可靠接收和事件处理记录。"""
+
+import hmac
+import json
+import os
+import socket
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from uuid import uuid4
+
+import yaml
+from playwright.sync_api import expect, sync_playwright
+
+
+_ACCOUNT = {'username': 'dev', 'password': 'fictitious-account-only'}
+_SOURCES = '/api/admin/sources'
+_EVENTS = '/api/admin/events'
+_SECRET = 'fictional-source-alpha'
+
+
+def _login(client, home):
+    """用 home 下的初始化凭据接管 client 对应网关并登录；无返回值，HTTP 错误透传。"""
+    token = (home / 'credentials/bootstrap').read_text().strip()
+    client.post('/api/setup', json={**_ACCOUNT, 'token': token}).raise_for_status()
+    client.post('/api/login', json=_ACCOUNT).raise_for_status()
+
+
+def _create(client, name='研发', secret=_SECRET):
+    """用管理员 client 新建指定名称和测试凭据的实例，返回实例 ID；请求失败透传。"""
+    response = client.post(_SOURCES, json={'type': 'gitea', 'name': name, 'secret': secret})
+    response.raise_for_status()
+    assert secret not in response.text
+    return response.json()['id']
+
+
+def test_source_config_and_audit(serve, tmp_path):
+    """不同实例独立启停和换密，普通配置、审计及错误响应不暴露凭据。"""
+    with serve() as client:
+        assert client.get(_SOURCES).status_code == 401
+        _login(client, tmp_path)
+        one = _create(client)
+        two = _create(client, '测试', 'fictional-source-beta')
+        assert one != two
+        path = f'{_SOURCES}/{one}'
+        invalid = client.patch(path, json={'secret': '  ', 'enabled': False})
+        assert invalid.status_code == 422
+        client.patch(path, json={'enabled': False}).raise_for_status()
+        new_secret = 'fictional-source-new'
+        rotated = client.patch(path, json={'secret': new_secret})
+        rotated.raise_for_status()
+        client.put('/api/admin/settings', json={'gateway_name': '示例'}).raise_for_status()
+        config = (tmp_path / 'config/gateway.yaml').read_text()
+        sources = client.get(_SOURCES)
+        assert sources.json() == yaml.safe_load(config)['sources'] == [
+            {'id': one, 'type': 'gitea', 'name': '研发', 'enabled': False},
+            {'id': two, 'type': 'gitea', 'name': '测试', 'enabled': True},
+        ]
+        audit = client.get('/api/admin/audit')
+        assert [e['action'] for e in audit.json() if e['action'].startswith('source.')] == [
+            'source.rotate', 'source.disable', 'source.create', 'source.create']
+        for secret in (_SECRET, 'fictional-source-beta', new_secret):
+            assert secret not in config + sources.text + rotated.text + audit.text
+
+
+# 根据 Gitea 28.1.0 原生 JSON Push 的字段构造；提交时间不等于推送时间。
+_PUSH = {
+    'repository': {'id': 71, 'full_name': 'lab/game', 'default_branch': 'main'},
+    'ref': 'refs/heads/release/v1', 'before': 'a' * 40, 'after': 'b' * 40,
+    'sender': {'login': 'alice'}, 'pusher': {'login': 'alice'},
+    'head_commit': {'timestamp': '2026-12-10T12:00:00+08:00', 'message': '修复启动'},
+}
+
+
+def _push(client, source, secret=_SECRET, payload=_PUSH, headers=None):
+    """将 payload 用测试 secret 签名，允许覆盖请求头；返回 client 发往 source 的响应，网络异常透传。"""
+    # 故意保留缩进和中文，验签必须使用原始字节而非重新序列化结果。
+    raw = json.dumps(payload, ensure_ascii=False, indent=2).encode()
+    signed = {
+        'Content-Type': 'application/json; charset=utf-8', 'X-Gitea-Event-Type': 'push',
+        'X-Gitea-Event': 'push', 'X-Gitea-Delivery': str(uuid4()),
+        'X-Gitea-Signature': hmac.new(secret.encode(), raw, 'sha256').hexdigest(),
+    }
+    return client.post(f'/hooks/{source}', content=raw, headers=signed | (headers or {}))
+
+
+def _records(client):
+    """通过管理 client 读取处理完成的事件列表，超时抛断言异常，HTTP 错误透传。"""
+    deadline = time.monotonic() + 5  # 为后台异步处理预留时间。
+    while time.monotonic() < deadline:
+        records = client.get(_EVENTS).raise_for_status().json()
+        if not any(event['status'] == 'pending' for event in records):
+            return records
+        time.sleep(0.05)
+    raise AssertionError('后台未完成事件处理')
+
+
+def test_push_record(serve, tmp_path):
+    """通过实例地址和原始字节签名接收 Push，可用追踪 ID 查到业务事实和未匹配原因。"""
+    with serve() as client:
+        _login(client, tmp_path)
+        source = _create(client)
+        response = _push(client, source, payload={**_PUSH, 'source_id': 'foreign', 'token': 'secret-body'},
+                         headers={'Authorization': 'Bearer secret-header'})
+        assert response.status_code == 202
+        [event] = _records(client)
+        assert event['source_id'] == source and event['type'] == 'gitea.push'
+        assert event['trace_id'] == response.json()['trace_id']
+        assert event['event_id'] and event['event_id'] != event['trace_id']
+        assert event['repository'] == 'lab/game' and event['branch'] == 'release/v1'
+        assert event['actor'] == 'alice'
+        assert event['data']['head_commit']['timestamp'] == '2026-12-10T12:00:00+08:00'
+        assert event['data']['repository']['default_branch'] == 'main'
+        assert datetime.fromisoformat(event['received_at']).tzinfo
+        assert event['occurred_at'] is None
+        assert event['status'] == 'unmatched' and '未匹配' in event['reason']
+        public = client.get(_EVENTS).text + response.text + (tmp_path / 'logs/system.log').read_text()
+        for secret in (_SECRET, 'secret-body', 'secret-header', response.request.headers['X-Gitea-Signature']):
+            assert secret not in public
+        client.post('/api/admin/logout').raise_for_status()
+        assert client.get(_EVENTS).status_code == 401
+
+
+def test_source_isolation_and_rotation(serve, tmp_path):
+    """拒绝串用密钥、空签名、停用和旧密钥，其他实例及重新启用不受影响。"""
+    with serve() as client:
+        _login(client, tmp_path)
+        one = _create(client)
+        other = 'fictional-source-beta'
+        two = _create(client, '测试', other)
+        assert _push(client, one, other).status_code == 401
+        assert _push(client, one, headers={'X-Gitea-Signature': ''}).status_code == 401
+        path = f'{_SOURCES}/{one}'
+        client.patch(path, json={'enabled': False}).raise_for_status()
+        assert _push(client, one).status_code == 403
+        assert not _records(client)
+        _push(client, two, other).raise_for_status()
+        new_secret = 'fictional-new'
+        client.patch(path, json={'secret': new_secret, 'enabled': True}).raise_for_status()
+        assert _push(client, one).status_code == 401
+        _push(client, one, new_secret).raise_for_status()
+        assert {e['source_id'] for e in _records(client)} == {one, two}
+
+
+def test_invalid_push_never_accepted(serve, tmp_path):
+    """不以兼容事件头代替精确类型；协议、身份字段和业务事实不合法时不能生成事件。"""
+    with serve() as client:
+        _login(client, tmp_path)
+        source = _create(client)
+        assert _push(client, source, headers={'X-Gitea-Event-Type': 'issues'}).status_code == 422
+        assert _push(client, source, headers={'Content-Type': 'text/plain'}).status_code == 415
+        for broken in [{'ref': 42}, {'ref': 'refs/heads/'}, {'repository': {'id': 0}},
+                       {'sender': None}, {'before': ''}, {'after': None}, {'head_commit': 'bad'},
+                       {'head_commit': {'message': {'password': 'unsafe'}}}]:
+            assert _push(client, source, payload=_PUSH | broken).status_code == 422
+        assert not _records(client)
+
+
+def test_concurrent_push_and_replay(serve, tmp_path):
+    """并发、换投递编号重投只处理一次；同号不同实例、同仓库不同迁移独立处理。"""
+    with serve() as client:
+        _login(client, tmp_path)
+        source = _create(client)
+        second = _create(client, '另一个实例', 'fictional-source-beta')
+
+        def report(_):
+            """忽略序号，向同一实例重投，返回确认回执，HTTP 错误透传。"""
+            return _push(client, source).raise_for_status().json()
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(report, range(8)))
+        assert len({r['trace_id'] for r in results}) == 1
+        assert sum(not r['duplicate'] for r in results) == 1
+        # 仓库改名不改变其 ID；请求编号不可用作事件标识。
+        renamed = _PUSH | {'repository': _PUSH['repository'] | {'full_name': 'lab/renamed'}}
+        replay = _push(client, source, payload=renamed).raise_for_status().json()
+        assert replay == {'trace_id': results[0]['trace_id'], 'duplicate': True}
+        _push(client, second, 'fictional-source-beta').raise_for_status()
+        delivery = {'X-Gitea-Delivery': str(uuid4())}
+        for change in [{'before': 'b' * 40, 'after': 'c' * 40}, {'before': 'd' * 40},
+                       {'ref': 'refs/heads/main'}, {'ref': 'refs/tags/main', 'head_commit': None}]:
+            _push(client, source, payload=_PUSH | change, headers=delivery).raise_for_status()
+        records = _records(client)
+        assert len(records) == len({r['trace_id'] for r in records}) == 6
+        assert len({r['event_id'] for r in records}) == 5
+        assert records[0]['branch'] is None
+        assert records[-1]['duplicates'] == 8
+
+
+def test_push_survives_crash(serve, tmp_path):
+    """收到确认立即强制中断，重启后能看到处理结果，换编号重投仍关联原记录。"""
+    with serve(crash=True) as client:
+        _login(client, tmp_path)
+        source = _create(client)
+        # 收到成功状态行就立即退出，避免等待客户端解析时错过待处理窗口。
+        raw = json.dumps(_PUSH).encode()
+        signature = hmac.new(_SECRET.encode(), raw, 'sha256').hexdigest()
+        request = (f'POST /hooks/{source} HTTP/1.1\r\nHost: localhost\r\n'
+                   'Content-Type: application/json\r\nX-Gitea-Event-Type: push\r\n'
+                   f'X-Gitea-Signature: {signature}\r\nContent-Length: {len(raw)}\r\n\r\n')
+        with socket.create_connection(('127.0.0.1', client.base_url.port), timeout=5) as connection:
+            connection.sendall(request.encode() + raw)
+            assert connection.recv(len(b'HTTP/1.1 202'), socket.MSG_WAITALL) == b'HTTP/1.1 202'
+    with serve() as client:
+        client.post('/api/login', json=_ACCOUNT).raise_for_status()
+        [record] = _records(client)
+        assert record['status'] == 'unmatched' and '未匹配' in record['reason']
+        assert _push(client, source).json() == {'trace_id': record['trace_id'], 'duplicate': True}
+
+
+def test_receive_storage_failure(serve, tmp_path):
+    """业务目录不可写时不能确认接收或留下去重标记；恢复后可正常重投。"""
+    with serve() as client:
+        _login(client, tmp_path)
+        source = _create(client)
+        data = tmp_path / 'data'
+        # 只阻止日志文件的创建，已存在的管理员与实例信息仍可读取。
+        mode = data.stat().st_mode
+        try:
+            data.chmod(0o500)
+            assert _push(client, source).status_code == 503
+        finally:
+            data.chmod(mode)
+        assert not _records(client)
+        assert not _push(client, source).raise_for_status().json()['duplicate']
+
+
+def test_source_form_and_records(serve, tmp_path):
+    """手机宽度下完成双实例接入、启停与轮换，按页面地址上报并从事件记录追踪。"""
+    with serve() as client, sync_playwright() as playwright:
+        _login(client, tmp_path)
+        browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
+        page = browser.new_page(viewport={'width': 390, 'height': 844})
+        origin = str(client.base_url).rstrip('/')
+        page.goto(origin)
+        page.get_by_label('管理员账号').fill(_ACCOUNT['username'])
+        page.get_by_label('密码', exact=True).fill(_ACCOUNT['password'])
+        page.get_by_role('button', name='登录', exact=True).click()
+        for name, secret in [('研发', _SECRET), ('测试', 'fictional-source-beta')]:
+            page.get_by_label('实例名称', exact=True).fill(name, timeout=4000)
+            page.get_by_label('Webhook 密钥', exact=True).fill(secret)
+            page.get_by_role('button', name='添加事件源').click()
+            expect(page.get_by_role('heading', name=name, exact=True)).to_be_visible()
+            expect(page.get_by_label('Webhook 密钥', exact=True)).to_have_value('')
+            assert secret not in page.content()
+        [one, two] = yaml.safe_load((tmp_path / 'config/gateway.yaml').read_text())['sources']
+        assert one['name'] == '研发' and two['name'] == '测试'
+        address = origin + '/hooks/' + one['id']
+        card = page.get_by_role('article', name='研发')
+        expect(card.get_by_text(address, exact=True)).to_be_visible()
+        expect(card.get_by_text('application/json')).to_be_visible()
+        card.get_by_role('button', name='停用').click()
+        card.get_by_role('button', name='启用').click()
+        card.get_by_text('更换密钥', exact=True).click()
+        new = 'fictional-ui-new'
+        card.get_by_label('新密钥').fill(new)
+        card.get_by_role('button', name='保存密钥').click()
+        expect(card.get_by_text('密钥已更换')).to_be_visible()
+        assert new not in page.content()
+        receipt = _push(client, one['id'], new).raise_for_status().json()
+        _records(client)
+        page.get_by_role('button', name='刷新事件').click()
+        expect(page.get_by_text('lab/game', exact=True)).to_be_visible()
+        page.get_by_text('查看详情', exact=True).click()
+        expect(page.get_by_text(receipt['trace_id'], exact=True)).to_be_visible()
+        expect(page.get_by_text('未匹配任何路由规则', exact=True)).to_be_visible()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        browser.close()

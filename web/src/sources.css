@@ -1,0 +1,12 @@
+/* 事件源接入卡片和事件详情；长 URL、引用和标识可在窄屏内换行。 */
+:is(.sources, .events) article { margin-top: 18px; padding-top: 14px; border-top: 1px solid #dee5ed; overflow-wrap: anywhere; }
+:is(.sources, .events) p { margin: 6px 0; }
+:is(.sources, .events) summary { color: #154fa0; cursor: pointer; padding: 6px 0; }
+.source-heading { display: flex; gap: 16px; align-items: center; }
+.source-heading :is(h2, h3) { margin: 0 auto 0 0; overflow-wrap: anywhere; }
+.source-heading h3 { font-size: 16px; }
+.source-heading span { flex: none; font-size: 14px; }
+.sources label { min-width: 0; }
+.events dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 20px; font-size: 14px; }
+.events dt { color: #52647a; }
+.events dd { margin: 0; }

@@ -1,8 +1,12 @@
 // 受保护的网关设置和操作记录，共用后端持久化状态。
 import { useEffect, useState } from 'react';
+import { Sources } from './Sources';
+import { Events } from './Events';
 import { api, type Audit } from './api';
 
 const labels: Record<string, string> = {
+  'source.create': '添加事件源', 'source.rotate': '更换事件源密钥',
+  'source.enable': '启用事件源', 'source.disable': '停用事件源',
   setup: '初始化网关', login: '登录', logout: '退出', settings: '修改网关名称',
 };
 
@@ -50,6 +54,8 @@ export function Admin({ username, logout }: { username: string; logout: () => vo
         <button disabled={busy || !name.trim() || name.trim() === saved}>保存名称</button>
       </form>
     </section>
+    <Sources />
+    <Events />
     <section>
       <h2>操作记录</h2>
       <table>

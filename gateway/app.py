@@ -1,16 +1,16 @@
 """装配网关的公共入口、受保护的管理接口和事件源接入入口。"""
 
 import os
+import sqlite3
 from pathlib import Path
 
-import yaml
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth
+from . import auth, events, sources
 from .store import Store
 
 
@@ -22,6 +22,11 @@ def create_app() -> FastAPI:
     """创建单机应用；从 GATEWAY_HOME 加载持久化状态，存储异常时启动失败。"""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     store = app.state.store = Store(Path(os.getenv('GATEWAY_HOME', 'runtime')))
+
+    @app.exception_handler(sqlite3.OperationalError)
+    async def unavailable(request, exc):
+        # 包括提交阶段的存储故障；不向上报方暴露路径或数据库细节。
+        return JSONResponse({'detail': '存储暂不可用，请稍后重试'}, status_code=503)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_input(request, exc):
@@ -54,20 +59,25 @@ def create_app() -> FastAPI:
     admin = APIRouter(prefix='/api/admin', dependencies=[Depends(auth.require_admin)])
     hooks = APIRouter(prefix='/hooks', dependencies=[Depends(auth.require_initialized)])
     admin.include_router(auth.admin)
+    admin.include_router(sources.admin)
+    with store.transaction() as db:
+        sources.initialize(db)
+        events.initialize(db)
+    # 进程可能在返回成功后、后台任务开始前中断，按持久化状态恢复。
+    events.process_pending(store)
+    admin.include_router(events.admin)
+    hooks.include_router(sources.hooks)
 
     @admin.get('/settings')
     def settings():
-        return {'gateway_name': yaml.safe_load(store.config_path.read_text())['gateway_name']}
+        return {'gateway_name': store.read_config()['gateway_name']}
 
     @admin.put('/settings')
     def save_settings(request: Request, value: _Settings):
         with store.transaction() as db:
-            config = yaml.safe_load(store.config_path.read_text())
+            config = store.read_config()
             config.update(value.model_dump())
-            # 同目录原子替换，避免并发读者看到截断的 YAML。
-            pending = store.config_path.with_suffix('.pending')
-            pending.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
-            pending.replace(store.config_path)
+            store.write_config(config)
             store.audit(db, request.state.actor, 'settings')
         return value
 
@@ -77,10 +87,6 @@ def create_app() -> FastAPI:
             # 首屏只展示最近 100 次操作，避免读出完整历史。
             rows = db.execute('SELECT * FROM audit ORDER BY id DESC LIMIT 100')
             return [dict(row) | {'success': bool(row['success'])} for row in rows]
-
-    @hooks.post('/{source_id}')
-    def receive(source_id: str):
-        raise HTTPException(404, '未配置此事件源')
 
     app.include_router(auth.router)
     app.include_router(admin)
