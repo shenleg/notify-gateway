@@ -16,8 +16,8 @@ import pytest
 def serve(tmp_path: Path):
     """返回可重复启动的网关上下文，复用 tmp_path；启动失败直接暴露进程错误。"""
     @contextmanager
-    def start():
-        """启动独立进程，提供客户端；初始化失败或超时抛出 RuntimeError。"""
+    def start(*, crash=False):
+        """启动网关并提供客户端，crash 在退出时强制中断进程；启动失败抛出 RuntimeError。"""
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
@@ -38,9 +38,15 @@ def serve(tmp_path: Path):
                     time.sleep(0.05)
                 else:
                     raise RuntimeError(f'网关未启动，退出码：{proc.poll()}')
-                yield client
+                try:
+                    yield client
+                finally:
+                    # 先中断再关闭连接，不为后台任务额外留出清理连接的时间。
+                    if crash:
+                        proc.kill()
         finally:
-            proc.terminate()
+            if not crash or proc.poll() is None:
+                proc.terminate()
             proc.wait(timeout=10)
 
     return start

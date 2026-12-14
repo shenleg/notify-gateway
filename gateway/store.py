@@ -66,6 +66,7 @@ class Store:
 
     def write_config(self, config: dict) -> None:
         """在调用方写事务中原子替换完整配置；序列化或落盘失败抛出并保留原文件。"""
+        # 所有表单在获得同一把写锁后才读配置，避免并发更新覆盖其他分区。
         pending = self.config_path.with_suffix('.pending')
         pending.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
         pending.replace(self.config_path)

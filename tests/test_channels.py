@@ -85,6 +85,8 @@ def test_explicit_target(serve, tmp_path):
         assert set(data) == {'message', 'notification_id', 'delivery_id'}
         audit = client.get('/api/admin/audit').json()[0]
         assert audit['action'] == 'channel_test' and audit['success']
+        # 接入事件记录后，渠道测试仍只能留下测试和审计记录。
+        assert client.get('/api/admin/events').raise_for_status().json() == []
         assert 'private-' not in result.text and 'example-ops' not in result.text
 
 

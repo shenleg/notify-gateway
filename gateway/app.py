@@ -1,15 +1,16 @@
 """装配网关的公共入口、受保护的管理接口和事件源接入入口。"""
 
 import os
+import sqlite3
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, channels
+from . import auth, channels, events, sources
 from .store import Store
 
 
@@ -21,6 +22,11 @@ def create_app() -> FastAPI:
     """创建单机应用；从 GATEWAY_HOME 加载持久化状态，存储异常时启动失败。"""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     store = app.state.store = Store(Path(os.getenv('GATEWAY_HOME', 'runtime')))
+
+    @app.exception_handler(sqlite3.OperationalError)
+    async def unavailable(request, exc):
+        # 包括提交阶段的存储故障；不向上报方暴露路径或数据库细节。
+        return JSONResponse({'detail': '存储暂不可用，请稍后重试'}, status_code=503)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_input(request, exc):
@@ -54,6 +60,14 @@ def create_app() -> FastAPI:
     hooks = APIRouter(prefix='/hooks', dependencies=[Depends(auth.require_initialized)])
     admin.include_router(auth.admin)
     admin.include_router(channels.admin)
+    admin.include_router(sources.admin)
+    with store.transaction() as db:
+        sources.initialize(db)
+        events.initialize(db)
+    # 进程可能在返回成功后、后台任务开始前中断，按持久化状态恢复。
+    events.process_pending(store)
+    admin.include_router(events.admin)
+    hooks.include_router(sources.hooks)
 
     @admin.get('/settings')
     def settings():
@@ -74,10 +88,6 @@ def create_app() -> FastAPI:
             # 首屏只展示最近 100 次操作，避免读出完整历史。
             rows = db.execute('SELECT * FROM audit ORDER BY id DESC LIMIT 100')
             return [dict(row) | {'success': bool(row['success'])} for row in rows]
-
-    @hooks.post('/{source_id}')
-    def receive(source_id: str):
-        raise HTTPException(404, '未配置此事件源')
 
     app.include_router(auth.router)
     app.include_router(admin)
