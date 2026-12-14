@@ -7,10 +7,12 @@ from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import events, gitea
+from . import adapter_settings, events, gitea
+from .adapter_sdk import InvalidField, SourceRequest
 
 hooks = APIRouter()
 _PARSERS = {'gitea': gitea.parse}
+BUILTINS = set(_PARSERS)
 admin = APIRouter(prefix='/sources')
 
 
@@ -21,13 +23,22 @@ class _NewSource(BaseModel, extra='forbid'):
     enabled: bool = Field(default=True, strict=True)
 
 
+class _ExternalSource(BaseModel, extra='forbid'):
+    type: str
+    name: str = Field(min_length=1, max_length=64, pattern=r'\S')
+    settings: dict[str, str]
+    enabled: bool = Field(default=False, strict=True)
+
+
 class _Changes(BaseModel, extra='forbid'):
+    settings: dict[str, str] | None = None
     enabled: bool | None = Field(default=None, strict=True)
     secret: str | None = Field(default=None, min_length=1, max_length=512, pattern=r'\S')
 
 
 def initialize(db: sqlite3.Connection) -> None:
     """在启动事务 db 中准备事件源凭据表；无返回值，数据库错误透传。"""
+    adapter_settings.initialize(db)
     db.execute('''CREATE TABLE IF NOT EXISTS auth.source_secrets (
         source_id TEXT PRIMARY KEY, secret TEXT NOT NULL)''')
 
@@ -39,20 +50,49 @@ def _find(config, source_id):
     raise HTTPException(404, '未配置此事件源')
 
 
+@admin.get('/adapters')
+def _catalog(request: Request):
+    state = request.app.state
+    return {'adapters': [a.manifest for a in state.source_adapters.values()], 'errors': state.source_errors}
+
+
 @admin.get('')
 def _list(request: Request):
     sources = request.app.state.store.read_config()['sources']
-    return [{key: source[key] for key in ('id', 'name', 'type', 'enabled')} for source in sources]
+    result = []
+    for source in sources:
+        item = {key: source[key] for key in ('id', 'name', 'type', 'enabled')}
+        adapter = request.app.state.source_adapters.get(source['type'])
+        if adapter:
+            item['settings'] = adapter.manifest.public_settings(source.get('settings', {}))
+        result.append(item)
+    return result
+
+
+def _save_settings(request, db, source, settings):
+    adapter = request.app.state.source_adapters.get(source['type'])
+    if not adapter:
+        raise HTTPException(422, '外置来源不可用')
+    try:
+        adapter_settings.update(db, 'source', source, adapter.manifest, settings)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return adapter.manifest.sensitive_fields
 
 
 @admin.post('', status_code=201)
-def _create(request: Request, value: _NewSource):
+def _create(request: Request, value: _NewSource | _ExternalSource):
     store = request.app.state.store
     source = {'id': uuid4().hex, 'type': value.type, 'name': value.name.strip(), 'enabled': value.enabled}
     with store.transaction() as db:
         config = store.read_config()
         config['sources'].append(source)
-        db.execute('INSERT INTO auth.source_secrets VALUES (?, ?)', (source['id'], value.secret))
+        if isinstance(value, _ExternalSource):
+            _save_settings(request, db, source, value.settings)
+            if value.enabled:
+                store.audit(db, request.state.actor, 'source.enable')
+        else:
+            db.execute('INSERT INTO auth.source_secrets VALUES (?, ?)', (source['id'], value.secret))
         store.audit(db, request.state.actor, 'source.create')
         store.write_config(config)
     return source
@@ -60,18 +100,28 @@ def _create(request: Request, value: _NewSource):
 
 @admin.patch('/{source_id}')
 def _change(request: Request, source_id: str, value: _Changes):
-    if value.enabled is None and value.secret is None:
+    if value.enabled is None and value.secret is None and not value.settings:
         raise HTTPException(422, '请选择启停状态或填写新密钥')
     store = request.app.state.store
     with store.transaction() as db:
         config = store.read_config()
         source = _find(config, source_id)
+        if value.settings is not None or (value.enabled and source['type'] not in BUILTINS):
+            settings = value.settings or {}
+            sensitive = _save_settings(request, db, source, settings)
+            if settings.keys() & sensitive:
+                store.audit(db, request.state.actor, 'source.rotate')
+            if settings.keys() - sensitive:
+                store.audit(db, request.state.actor, 'source.update')
         if value.secret is not None:
+            if source['type'] not in BUILTINS:
+                raise HTTPException(422, '请使用适配器声明的凭据字段')
             db.execute('INSERT OR REPLACE INTO auth.source_secrets VALUES (?, ?)', (source_id, value.secret))
             store.audit(db, request.state.actor, 'source.rotate')
         if value.enabled is not None:
             source['enabled'] = value.enabled
             store.audit(db, request.state.actor, 'source.enable' if value.enabled else 'source.disable')
+        if value.enabled is not None or value.settings:
             store.write_config(config)
     return {'id': source_id, 'enabled': source['enabled']}
 
@@ -86,6 +136,31 @@ async def _raw(request: Request) -> bytes:
     return bytes(body)
 
 
+def _external(request, db, source, body):
+    adapter = request.app.state.source_adapters.get(source['type'])
+    if not adapter:
+        raise HTTPException(503, '外置来源不可用')
+    try:
+        settings = adapter_settings.read(db, 'source', source, adapter.manifest)
+    except ValueError:
+        raise HTTPException(503, '外置来源设置不完整') from None
+    try:
+        event = adapter.handler(SourceRequest(dict(request.headers), body, settings))
+    except PermissionError:
+        raise HTTPException(401, '验签失败') from None
+    except InvalidField as exc:
+        raise HTTPException(422, f'{exc.path} 缺失或格式错误') from None
+    except ValueError:
+        raise HTTPException(422, '来源报文格式或操作错误') from None
+    except (Exception, SystemExit):
+        # 不把适配器异常正文传给上报方或服务端日志。
+        raise HTTPException(503, '外置来源处理失败') from None
+    try:
+        return adapter.manifest.event_data(event), adapter.manifest.sensitive_fields
+    except ValueError:
+        raise HTTPException(503, '外置来源事件与清单不符') from None
+
+
 @hooks.post('/{source_id}', status_code=202)
 def _receive(source_id: str, request: Request, tasks: BackgroundTasks, body: bytes = Depends(_raw)):
     store = request.app.state.store
@@ -93,10 +168,15 @@ def _receive(source_id: str, request: Request, tasks: BackgroundTasks, body: byt
         source = _find(store.read_config(), source_id)
         if source['enabled'] is not True:
             raise HTTPException(403, '事件源已停用')
-        row = db.execute('SELECT secret FROM auth.source_secrets WHERE source_id=?', (source_id,)).fetchone()
-        if not row:
-            raise HTTPException(503, '事件源凭据不可用')
-        event = _PARSERS[source['type']](request.headers, body, row['secret'])
-        receipt = events.accept(db, source_id, event, request.app.state.sensitive_fields)
+        sensitive_fields = request.app.state.sensitive_fields
+        if source['type'] in BUILTINS:
+            row = db.execute('SELECT secret FROM auth.source_secrets WHERE source_id=?', (source_id,)).fetchone()
+            if not row:
+                raise HTTPException(503, '事件源凭据不可用')
+            event = _PARSERS[source['type']](request.headers, body, row['secret'])
+        else:
+            event, sensitive = _external(request, db, source, body)
+            sensitive_fields = [*sensitive_fields, *sensitive]
+        receipt = events.accept(db, source_id, event, sensitive_fields)
     tasks.add_task(events.process_pending, store)
     return receipt

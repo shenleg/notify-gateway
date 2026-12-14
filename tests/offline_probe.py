@@ -1,5 +1,6 @@
 """由 offline.sh 在无网络的应用容器中从回环 HTTP 入口验收导入和重建。"""
 
+import hmac
 import json
 import re
 import sys
@@ -48,3 +49,29 @@ if first:
     call('/api/admin/settings', settings, 'PUT')
 assert call('/api/admin/settings') == settings
 assert sum(e['action'] == 'setup' and e['success'] for e in call('/api/admin/audit')) == 1
+
+# 镜像导入后才放置外置代码；同一个镜像要能完成发现、首次接收和重启去重。
+sources = '/api/admin/sources'
+catalog = call(sources + '/adapters')
+if first:
+    assert not catalog['adapters']
+else:
+    assert not catalog['errors'] and catalog['adapters'][0]['id'] == 'build'
+    installing = sys.argv[1] == 'installed'
+    key = 'fictional-offline-test'
+    if installing:
+        source = call(sources, {'type': 'build', 'name': '离线构建', 'settings': {'site': 'qa', 'signing': key}})
+        assert not source['enabled']
+        call(sources + '/' + source['id'], {'enabled': True}, 'PATCH')
+    [source] = call(sources)
+    assert source['enabled'] and source['settings'] == {'site': 'qa'}
+    body = Path('/adapters/sources/build/sample.json').read_bytes()
+    signature = hmac.digest(key.encode(), body, 'sha256').hex()
+    hook = Request(origin + '/hooks/' + source['id'], body, {'X-Build-Signature': signature})
+    with browser.open(hook, timeout=5) as response:
+        assert response.status == 202
+        receipt = json.load(response)
+    assert receipt['duplicate'] is not installing
+    [event] = call('/api/admin/events')
+    assert event['trace_id'] == receipt['trace_id'] and event['data']['build']['owner'] == 'bob'
+    print(sys.argv[1], event['type'], event['trace_id'], 'duplicate:', receipt['duplicate'])

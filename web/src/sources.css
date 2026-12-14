@@ -10,3 +10,8 @@
 .events dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 20px; font-size: 14px; }
 .events dt { color: #52647a; }
 .events dd { margin: 0; }
+.sources { overflow-wrap: anywhere; }
+.admin form.adapter-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); align-items: end; margin-top: 12px; }
+.adapter-form small { font-weight: 400; color: #52647a; }
+:is(.sources, .events) pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sources details > div { margin-block: 8px; }

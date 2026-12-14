@@ -1,0 +1,15 @@
+{
+  "id": "build", "name": "构建平台", "version": "1.0.0", "api_version": 1,
+  "settings": {
+    "site": {"label": "站点名称"},
+    "signing": {"label": "签名密钥", "sensitive": true}
+  },
+  "events": {"build.failed": "构建失败"},
+  "rule_fields": {"data.site": "站点", "data.build.owner": "负责人账号"},
+  "template_variables": {"actor": "操作人", "data.build.name": "构建名称"},
+  "example": {
+    "event_id": "change-42", "type": "build.failed", "actor": "alice",
+    "occurred_at": "2026-12-14T09:30:00+08:00",
+    "data": {"site": "qa", "build": {"id": "build-7", "name": "client", "owner": "bob"}}
+  }
+}

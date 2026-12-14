@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import auth, channels, events, logs, sources
+from .adapter_sdk import SourceManifest, discover
 from .store import Store
 
 
@@ -62,7 +63,10 @@ def create_app() -> FastAPI:
     events.process_pending(store)
     admin.include_router(events.admin)
     hooks.include_router(sources.hooks)
-    logs.install(app)
+    root = Path(os.getenv('GATEWAY_ADAPTERS', '/adapters'))
+    app.state.source_adapters, app.state.source_errors = discover(
+        root / 'sources', SourceManifest, 'parse', sources.BUILTINS)
+    logs.install(app, [f'外置来源 {folder} · {error}' for folder, error in app.state.source_errors.items()])
     admin.include_router(logs.admin)
 
     @admin.get('/settings')
