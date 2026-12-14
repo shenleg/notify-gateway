@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, channels, events, logs, sources
+from . import auth, channels, events, logs, people, sources
 from .store import Store
 
 
@@ -55,6 +55,7 @@ def create_app() -> FastAPI:
     admin.include_router(auth.admin)
     admin.include_router(channels.admin)
     admin.include_router(sources.admin)
+    admin.include_router(people.admin)
     with store.transaction() as db:
         sources.initialize(db)
         events.initialize(db)

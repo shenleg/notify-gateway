@@ -5,6 +5,7 @@ import { api, type Audit } from './api';
 type SystemEntry = { id: number; time: string; level: string; message: string };
 type AccessEntry = { id: number; time: string; method: string; path: string; status: number; duration_ms: number };
 const actions: Record<string, string> = {
+  'person.create': '新增人员', 'person.update': '修改人员',
   'source.create': '添加事件源', 'source.rotate': '更换事件源密钥',
   'source.enable': '启用事件源', 'source.disable': '停用事件源',
   channel_create: '新增渠道', channel_update: '修改渠道', channel_test: '测试发送',
