@@ -5,6 +5,7 @@ import { Channels } from './Channels';
 import { Events } from './Events';
 import { Logs, AuditTable } from './Logs';
 import { People } from './People';
+import { Rules } from './Rules';
 import { Sources } from './Sources';
 
 const pages = [
@@ -12,6 +13,7 @@ const pages = [
   { id: 'sources', label: '事件源', component: Sources },
   { id: 'channels', label: '投递渠道', component: Channels },
   { id: 'people', label: '人员目录', component: People },
+  { id: 'rules', label: '通知规则', component: Rules },
   { id: 'events', label: '事件记录', component: Events },
   { id: 'logs', label: '日志查询', component: Logs },
 ];

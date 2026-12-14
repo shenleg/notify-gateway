@@ -7,7 +7,7 @@ from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import adapter_settings, events, gitea
+from . import adapter_settings, events, gitea, worker
 from .adapter_sdk import InvalidField, SourceRequest
 
 hooks = APIRouter()
@@ -178,5 +178,5 @@ def _receive(source_id: str, request: Request, tasks: BackgroundTasks, body: byt
             event, sensitive = _external(request, db, source, body)
             sensitive_fields = [*sensitive_fields, *sensitive]
         receipt = events.accept(db, source_id, event, sensitive_fields)
-    tasks.add_task(events.process_pending, store)
+    tasks.add_task(worker.process_pending, store, request.app.state.wake)
     return receipt

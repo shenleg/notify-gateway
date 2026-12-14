@@ -1,4 +1,4 @@
-// 从管理接口读取最近的事件处理记录，区分已接收、未匹配和重复上报。
+// 从事件处理记录按追踪 ID 展开通知、投递任务和实际尝试。
 import { useEffect, useState } from 'react';
 import { api } from './api';
 
@@ -9,9 +9,49 @@ type RecordEntry = {
   data: { ref?: string; before?: string; after?: string; head_commit?: { timestamp?: string } };
 };
 
+type Delivery = {
+  notification_id: string; delivery_id: string; channel_id: string; address: string;
+  message: string; status: string; created_at: string;
+  attempts: { id: number; started_at: string; detail: string | null; http_status: number | null }[];
+};
+const outcomes: Record<string, string> = {
+  pending: '待发送', sending: '发送中', success: '发送成功', unknown: '结果未知',
+  permanent: '发送失败', temporary: '暂时失败', connection_error: '连接失败',
+};
+
+function Deliveries({ entry }: { entry: RecordEntry }) {
+  const [tasks, setTasks] = useState<Delivery[]>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let disposed = false;
+    api<Delivery[]>('admin/deliveries?trace_id=' + encodeURIComponent(entry.trace_id))
+      .then(tasks => { if (!disposed) { setTasks(tasks); setError(''); } })
+      .catch(err => { if (!disposed) setError(err.message); });
+    return () => { disposed = true; };
+  }, [entry]);
+  if (error) return <p role="alert">{error}</p>;
+  if (!tasks) return <p>正在加载投递记录…</p>;
+  return tasks.map(task => <div key={task.delivery_id} className="delivery">
+    <h3>投递任务 · {outcomes[task.status]}</h3>
+    <dl>
+      <dt>通知标识</dt><dd>{task.notification_id}</dd>
+      <dt>投递标识</dt><dd>{task.delivery_id}</dd>
+      <dt>渠道实例</dt><dd>{task.channel_id}</dd>
+      <dt>接收地址</dt><dd>{task.address}</dd>
+      <dt>消息正文</dt><dd className="delivery-message">{task.message}</dd>
+      <dt>创建时间</dt><dd>{new Date(task.created_at).toLocaleString('zh-CN')}</dd>
+    </dl>
+    {task.attempts.map((attempt, index) => <p key={attempt.id}>
+      第 {index + 1} 次尝试 · {new Date(attempt.started_at).toLocaleString('zh-CN')} · {attempt.detail || '发送中'}
+      {attempt.http_status && ` · HTTP ${attempt.http_status}`}
+    </p>)}
+  </div>);
+}
+
 /** 返回事件列表及业务详情，无需参数；管理接口不可用时保留已加载记录并提示。 */
 export function Events() {
   const [entries, setEntries] = useState<RecordEntry[]>([]);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [names, setNames] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -36,11 +76,14 @@ export function Events() {
     {entries.map(entry => <article key={entry.trace_id}>
       <div className="source-heading">
         <h3>{entry.repository || entry.type}</h3>
-        <span>{entry.status === 'unmatched' ? '未匹配' : '待处理'}</span>
+        <span>{entry.status === 'matched' ? '已匹配' : entry.status === 'unmatched' ? '未匹配' : '待处理'}</span>
       </div>
       <div>{names[entry.source_id] || entry.source_id} · {entry.actor || '未知操作人'}{entry.repository && ` · ${entry.branch || entry.data.ref}`}</div>
       <p>接收于 {new Date(entry.received_at).toLocaleString('zh-CN')} · 重复上报 {entry.duplicates} 次</p>
-      <details>
+      <details onToggle={event => {
+        const open = event.currentTarget.open;
+        setExpanded(previous => ({ ...previous, [entry.trace_id]: open }));
+      }}>
         <summary>查看详情</summary>
         <dl>
           <dt>处理结果</dt><dd>{entry.reason || '待处理'}</dd>
@@ -55,6 +98,7 @@ export function Events() {
             <dt>提交时间</dt><dd>{entry.data.head_commit?.timestamp || '未提供'}</dd>
           </> : <><dt>业务字段</dt><dd><pre>{JSON.stringify(entry.data, null, 2)}</pre></dd></>}
         </dl>
+        {entry.status === 'matched' && expanded[entry.trace_id] && <Deliveries entry={entry} />}
       </details>
     </article>)}
   </section>;

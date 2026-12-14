@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, channels, events, logs, people, sources
+from . import auth, channels, deliveries, events, logs, people, rules, sources, worker
 from .adapter_sdk import SourceManifest, discover
 from .store import Store
 
@@ -20,7 +20,7 @@ class _Settings(BaseModel, extra='forbid', str_strip_whitespace=True):
 
 def create_app() -> FastAPI:
     """创建单机应用；从 GATEWAY_HOME 加载持久化状态，存储异常时启动失败。"""
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=worker.lifespan)
     store = app.state.store = Store(Path(os.getenv('GATEWAY_HOME', 'runtime')))
 
     @app.exception_handler(RequestValidationError)
@@ -57,11 +57,12 @@ def create_app() -> FastAPI:
     admin.include_router(channels.admin)
     admin.include_router(sources.admin)
     admin.include_router(people.admin)
+    admin.include_router(rules.admin)
     with store.transaction() as db:
         sources.initialize(db)
         events.initialize(db)
-    # 进程可能在返回成功后、后台任务开始前中断，按持久化状态恢复。
-    events.process_pending(store)
+        deliveries.initialize(db)
+    admin.include_router(deliveries.admin)
     admin.include_router(events.admin)
     hooks.include_router(sources.hooks)
     root = Path(os.getenv('GATEWAY_ADAPTERS', '/adapters'))
