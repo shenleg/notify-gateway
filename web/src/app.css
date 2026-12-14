@@ -1,4 +1,5 @@
 /* 管理入口、表单与操作记录；使用内网主机本地字体。 */
+@import './channels.css';
 * { box-sizing: border-box; }
 body { margin: 0; background: #f3f6fa; color: #14263b; font: 15px/1.6 system-ui, sans-serif; }
 h1, h2 { margin: 0 0 20px; line-height: 1.35; }

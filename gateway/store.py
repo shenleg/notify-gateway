@@ -37,6 +37,11 @@ class Store:
                 id INTEGER PRIMARY KEY CHECK (id=1), salt BLOB NOT NULL, digest BLOB NOT NULL)''')
             db.execute('''CREATE TABLE IF NOT EXISTS auth.sessions (
                 digest BLOB PRIMARY KEY, expires INTEGER NOT NULL)''')
+            db.execute('''CREATE TABLE IF NOT EXISTS auth.channel_tokens (
+                channel_id TEXT PRIMARY KEY, token TEXT NOT NULL)''')
+            db.execute('''CREATE TABLE IF NOT EXISTS channel_tests (
+                id INTEGER PRIMARY KEY, time TEXT NOT NULL, channel_id TEXT NOT NULL,
+                name TEXT NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL, http_status INTEGER)''')
             db.execute('''CREATE TABLE IF NOT EXISTS audit (
                 id INTEGER PRIMARY KEY, time TEXT NOT NULL, actor TEXT NOT NULL,
                 action TEXT NOT NULL, success INTEGER NOT NULL)''')
@@ -54,6 +59,16 @@ class Store:
                     out.write(secrets.token_urlsafe() + '\n')
         with (home / 'logs/system.log').open('a') as log:
             log.write(f'{datetime.now(UTC).isoformat()} 网关启动\n')
+
+    def read_config(self) -> dict:
+        """返回当前普通配置快照；文件或解析错误透传，修改前须先进入写事务。"""
+        return yaml.safe_load(self.config_path.read_text())
+
+    def write_config(self, config: dict) -> None:
+        """在调用方写事务中原子替换完整配置；序列化或落盘失败抛出并保留原文件。"""
+        pending = self.config_path.with_suffix('.pending')
+        pending.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
+        pending.replace(self.config_path)
 
     @contextmanager
     def transaction(self, *, write: bool = True) -> Iterator[sqlite3.Connection]:

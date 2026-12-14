@@ -3,14 +3,13 @@
 import os
 from pathlib import Path
 
-import yaml
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth
+from . import auth, channels
 from .store import Store
 
 
@@ -54,21 +53,19 @@ def create_app() -> FastAPI:
     admin = APIRouter(prefix='/api/admin', dependencies=[Depends(auth.require_admin)])
     hooks = APIRouter(prefix='/hooks', dependencies=[Depends(auth.require_initialized)])
     admin.include_router(auth.admin)
+    admin.include_router(channels.admin)
 
     @admin.get('/settings')
     def settings():
-        return {'gateway_name': yaml.safe_load(store.config_path.read_text())['gateway_name']}
+        return {'gateway_name': store.read_config()['gateway_name']}
 
     @admin.put('/settings')
     def save_settings(request: Request, value: _Settings):
         with store.transaction() as db:
-            config = yaml.safe_load(store.config_path.read_text())
+            config = store.read_config()
             config.update(value.model_dump())
-            # 同目录原子替换，避免并发读者看到截断的 YAML。
-            pending = store.config_path.with_suffix('.pending')
-            pending.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
-            pending.replace(store.config_path)
             store.audit(db, request.state.actor, 'settings')
+            store.write_config(config)
         return value
 
     @admin.get('/audit')

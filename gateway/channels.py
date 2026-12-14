@@ -1,0 +1,125 @@
+"""投递渠道实例管理，普通配置与实例凭据在同一写锁下分别保存。"""
+
+from datetime import UTC, datetime
+from typing import Literal
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from . import webhook
+from .delivery_result import SendResult
+from .store import Store
+
+
+admin = APIRouter(prefix='/channels')
+
+
+class _WebhookForm(BaseModel, extra='forbid'):
+    type: Literal['webhook']
+    name: str = Field(min_length=1, max_length=64, pattern=r'\S')
+    url: str = Field(min_length=1, max_length=2048)
+    enabled: bool = Field(strict=True)
+    auth: Literal['none', 'bearer']
+    token: str | None = Field(default=None, exclude=True, max_length=4096, pattern=r'^[!-~]+$')
+
+
+@admin.get('')
+def _list(request: Request):
+    store = request.app.state.store
+    return store.read_config()['channels']
+
+
+@admin.post('', status_code=201)
+def _create(request: Request, form: _WebhookForm):
+    return _save(request, form, None)
+
+
+@admin.put('/{channel_id}')
+def _update(request: Request, channel_id: str, form: _WebhookForm):
+    return _save(request, form, channel_id)
+
+
+def _save(request: Request, form: _WebhookForm, channel_id: str | None):
+    store: Store = request.app.state.store
+    try:
+        webhook.parse_address(form.url)
+    except ValueError:
+        raise HTTPException(422, '请输入不含凭据、查询参数或片段的 HTTP(S) 地址') from None
+    with store.transaction() as db:
+        config = store.read_config()
+        existing = _find(config, channel_id) if channel_id else None
+        if channel_id and (not existing or existing['type'] != form.type):
+            raise HTTPException(404, '未找到该 Webhook 实例')
+        key = channel_id or uuid4().hex
+        if form.auth == 'none':
+            if form.token:
+                raise HTTPException(422, '未启用认证时请勿填写令牌')
+            db.execute('DELETE FROM auth.channel_tokens WHERE channel_id=?', (key,))
+        elif form.token:
+            db.execute('INSERT OR REPLACE INTO auth.channel_tokens VALUES (?, ?)', (key, form.token))
+        elif not existing or existing['auth'] != 'bearer' or existing['url'] != form.url:
+            # 地址改变时旧端点的令牌不能被静默带给新端点。
+            raise HTTPException(422, '首次启用认证或更换地址时必须填写 Bearer 令牌')
+        channel = {'id': key, **form.model_dump()}
+        if existing:
+            existing.update(channel)
+        else:
+            config['channels'].append(channel)
+        store.audit(db, request.state.actor, 'channel_update' if existing else 'channel_create')
+        store.write_config(config)
+    return channel
+
+
+class _TestTarget(BaseModel, extra='forbid'):
+    channel_id: str = Field(min_length=1)
+
+
+def _find(config: dict, channel_id: str) -> dict | None:
+    return next((item for item in config['channels'] if item['id'] == channel_id), None)
+
+
+def send_once(store: Store, *, channel_id: str, address: str, message: str,
+              notification_id: str, delivery_id: str) -> SendResult:
+    """按任务固定地址、正文和标识发送一次，用实例 ID 读取当前凭据。
+
+    返回供调度器记录的脱敏结果；配置或存储读取异常透传，不在发送期间持锁。
+    """
+    with store.transaction(write=False) as db:
+        channel = _find(store.read_config(), channel_id)
+        if not channel or not channel['enabled'] or channel['type'] != 'webhook':
+            return SendResult('permanent', '渠道不存在或未启用')
+        token = None
+        if channel['auth'] == 'bearer':
+            row = db.execute('SELECT token FROM auth.channel_tokens WHERE channel_id=?',
+                             (channel_id,)).fetchone()
+            if not row:
+                return SendResult('permanent', '渠道凭据缺失')
+            token = row['token']
+    return webhook.send_once(address=address, token=token, message=message,
+                             notification_id=notification_id, delivery_id=delivery_id)
+
+
+@admin.post('/test')
+def _test(request: Request, target: _TestTarget):
+    store = request.app.state.store
+    channel = _find(store.read_config(), target.channel_id)
+    if not channel or not channel['enabled']:
+        raise HTTPException(422, '请选择已启用的测试目标')
+    result = send_once(store, channel_id=target.channel_id, address=channel['url'],
+                       message='通知网关测试消息', notification_id=uuid4().hex, delivery_id=uuid4().hex)
+    with store.transaction() as db:
+        # 测试不进入正式事件或投递队列，也不改变正式投递的统计结果。
+        db.execute('''INSERT INTO channel_tests(time, channel_id, name, status, detail, http_status)
+                      VALUES (?, ?, ?, ?, ?, ?)''',
+                   (datetime.now(UTC).isoformat(), target.channel_id, channel['name'],
+                    result.status, result.detail, result.http_status))
+        store.audit(db, request.state.actor, 'channel_test', result.status == 'success')
+    return result
+
+
+@admin.get('/tests')
+def _tests(request: Request):
+    with request.app.state.store.transaction(write=False) as db:
+        # 后台与最近操作一样只读最近 100 条，不加载全部历史。
+        return [dict(row) for row in db.execute('SELECT * FROM channel_tests ORDER BY id DESC LIMIT 100')]

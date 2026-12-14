@@ -1,9 +1,11 @@
 // 受保护的网关设置和操作记录，共用后端持久化状态。
 import { useEffect, useState } from 'react';
+import { Channels } from './Channels';
 import { api, type Audit } from './api';
 
 const labels: Record<string, string> = {
   setup: '初始化网关', login: '登录', logout: '退出', settings: '修改网关名称',
+  channel_create: '新增渠道', channel_update: '修改渠道', channel_test: '测试发送',
 };
 
 /** 为 username 呈现管理页；会话注销成功后调用 logout，操作错误就地显示。 */
@@ -50,6 +52,7 @@ export function Admin({ username, logout }: { username: string; logout: () => vo
         <button disabled={busy || !name.trim() || name.trim() === saved}>保存名称</button>
       </form>
     </section>
+    <Channels />
     <section>
       <h2>操作记录</h2>
       <table>
