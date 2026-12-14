@@ -52,8 +52,6 @@ class Store:
                 fd = os.open(self.bootstrap, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 with os.fdopen(fd, 'w') as out:
                     out.write(secrets.token_urlsafe() + '\n')
-        with (home / 'logs/system.log').open('a') as log:
-            log.write(f'{datetime.now(UTC).isoformat()} 网关启动\n')
 
     @contextmanager
     def transaction(self, *, write: bool = True) -> Iterator[sqlite3.Connection]:

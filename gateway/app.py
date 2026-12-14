@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth
+from . import auth, logs
 from .store import Store
 
 
@@ -54,6 +54,8 @@ def create_app() -> FastAPI:
     admin = APIRouter(prefix='/api/admin', dependencies=[Depends(auth.require_admin)])
     hooks = APIRouter(prefix='/hooks', dependencies=[Depends(auth.require_initialized)])
     admin.include_router(auth.admin)
+    logs.install(app)
+    admin.include_router(logs.admin)
 
     @admin.get('/settings')
     def settings():

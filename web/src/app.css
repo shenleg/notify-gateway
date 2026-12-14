@@ -22,7 +22,30 @@ button { cursor: pointer; background: #154fa0; color: white; border: none; font-
 button:hover { background: #113e7d; }
 button:disabled { opacity: .55; cursor: default; }
 .access button { margin-top: 8px; width: 100%; }
-.admin { max-width: 940px; padding: 0 20px; margin: auto; }
+.admin { max-width: 1280px; padding: 0 20px; margin: auto; }
+.workspace { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 32px; }
+.workspace > nav { display: flex; flex-direction: column; gap: 4px; }
+.workspace > nav a { color: #40536c; text-decoration: none; white-space: nowrap; padding: 10px 14px; border-radius: 7px; }
+.workspace > nav a:hover { background: #e8eef6; }
+.workspace > nav a[aria-current] { color: #134b95; background: #dceafb; font-weight: 650; }
+.log-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 20px; }
+.log-toolbar [role=group] { display: flex; gap: 2px; background: #f0f4f9; padding: 4px; border-radius: 10px; }
+.log-toolbar [aria-pressed] { background: transparent; color: #445670; font-weight: 500; padding: 8px 12px; }
+.log-toolbar [aria-pressed=true] { background: white; color: #134b95; font-weight: 650; box-shadow: 0 1px 4px #183a6126; }
+.access-table { overflow-x: auto; }
+.access-table table { min-width: 590px; }
+.access-table td:last-child { width: auto; white-space: nowrap; }
+.system-stream { max-height: 52svh; overflow: auto; font: 14px/1.7 monospace; }
+.system-stream > div { display: grid; grid-template-columns: 12em 4em 1fr; gap: 4px 10px; padding: 12px 0; border-top: 1px solid #e3e8ef; overflow-wrap: anywhere; }
+.system-stream time { color: #52647a; }
+@media (max-width: 800px) {
+  .workspace { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .workspace > nav { flex-direction: row; overflow-x: auto; }
+  .admin > header { margin-bottom: 16px; }
+  .system-stream > div { grid-template-columns: 1fr auto; }
+  .system-stream span { grid-column: 1 / -1; }
+  .log-toolbar [aria-pressed] { padding: 8px; }
+}
 header { display: flex; align-items: center; gap: 16px; padding: 18px 0; border-bottom: 1px solid #d4dde8; margin-bottom: 32px; }
 header span { margin-left: auto; overflow-wrap: anywhere; color: #52647a; }
 .plain { background: none; color: #154fa0; padding: 0; flex: none; }

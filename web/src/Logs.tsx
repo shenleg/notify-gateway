@@ -1,0 +1,148 @@
+// 系统日志实时尾部、管理操作和 HTTP 访问记录的分类查询。
+import { useEffect, useRef, useState } from 'react';
+import { api, type Audit } from './api';
+
+type SystemEntry = { id: number; time: string; level: string; message: string };
+type AccessEntry = { id: number; time: string; method: string; path: string; status: number; duration_ms: number };
+const actions: Record<string, string> = {
+  setup: '初始化网关', login: '登录', logout: '退出', settings: '修改网关名称', log_settings: '修改日志脱敏字段',
+};
+const categories = ['系统日志', '操作日志', '访问日志'];
+
+function useRecords<T>(path: string, live = false, paused = false) {
+  const [rows, setRows] = useState<T[]>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (paused) return;
+    let disposed = false;
+    let timer: number;
+    async function load() {
+      try {
+        const entries = await api<T[]>(path);
+        if (!disposed) {
+          setRows(entries);
+          setError('');
+        }
+      } catch (err) {
+        if (!disposed) setError((err as Error).message);
+      }
+      // 单请求串行跟随最新记录，慢网络下不叠加请求，暂停时丢弃在途响应。
+      if (live && !disposed) timer = window.setTimeout(load, 1000);
+    }
+    void load();
+    return () => { disposed = true; window.clearTimeout(timer); };
+  }, [path, live, paused]);
+  return { rows, error };
+}
+
+function time(iso: string) {
+  return new Date(iso).toLocaleString('zh-CN', { hour12: false });
+}
+
+/** 返回当前管理员可见的最近操作表；无需参数，请求失败时显示错误。 */
+export function AuditTable() {
+  const { rows, error } = useRecords<Audit>('admin/audit');
+  if (error) return <p role="alert">{error}</p>;
+  return <table>
+    <thead><tr><th>时间</th><th>账号</th><th>操作</th><th>结果</th></tr></thead>
+    <tbody>{rows?.map(entry => <tr key={entry.id}>
+      <td>{time(entry.time)}</td>
+      <td>{entry.actor}</td><td>{actions[entry.action] || entry.action}</td>
+      <td className={entry.success ? 'success' : 'failed'}>{entry.success ? '成功' : '失败'}</td>
+    </tr>)}</tbody>
+  </table>;
+}
+
+function AccessTable() {
+  const { rows, error } = useRecords<AccessEntry>('admin/logs/access');
+  if (error) return <p role="alert">{error}</p>;
+  return <div className="access-table"><table>
+    <thead><tr><th>时间</th><th>方法</th><th>路径</th><th>状态</th><th>耗时</th></tr></thead>
+    <tbody>{rows?.map(row => <tr key={row.id}>
+      <td>{time(row.time)}</td><td>{row.method}</td><td><code>{row.path}</code></td>
+      <td className={row.status >= 400 ? 'failed' : ''}>{row.status}</td><td>{row.duration_ms} ms</td>
+    </tr>)}</tbody>
+  </table></div>;
+}
+
+function SystemLog({ paused }: { paused: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  const { rows, error } = useRecords<SystemEntry>('admin/logs/system', true, paused);
+  const latest = rows?.at(-1)?.id;
+  useEffect(() => {
+    if (!paused && box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [latest, paused]);
+  return <>
+    {error && <p role="alert">{error}</p>}
+    <div className="system-stream" role="log" aria-label="系统日志" tabIndex={0} ref={box}>
+      {rows?.map(row => <div key={row.id}>
+        <time dateTime={row.time}>{time(row.time)}</time>
+        <strong className={row.level === 'ERROR' ? 'failed' : 'success'}>{row.level}</strong>
+        <span>{row.message}</span>
+      </div>)}
+    </div>
+  </>;
+}
+
+type LogSettings = { sensitive_fields: string[] };
+
+function SensitiveFields({ onSaved }: { onSaved: () => void }) {
+  const [saved, setSaved] = useState<string>();
+  const [fields, setFields] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [updated, setUpdated] = useState(false);
+  function apply(settings: LogSettings) {
+    const text = settings.sensitive_fields.join(', ');
+    setSaved(text);
+    setFields(text);
+  }
+  useEffect(() => {
+    api<LogSettings>('admin/logs/settings').then(apply).catch(err => setError(err.message));
+  }, []);
+  return <section>
+    <form onSubmit={async event => {
+      event.preventDefault();
+      setBusy(true);
+      setError('');
+      try {
+        const sensitive_fields = fields.split(/[,，]/).map(name => name.trim()).filter(Boolean);
+        apply(await api<LogSettings>('admin/logs/settings', 'PUT', { sensitive_fields }));
+        setUpdated(true);
+        onSaved();
+      } catch (err) { setError((err as Error).message); }
+      finally { setBusy(false); }
+    }}>
+      <label>额外敏感字段<input value={fields} disabled={busy || saved === undefined}
+        placeholder="多个字段名用逗号分隔" onChange={event => {
+          setFields(event.target.value);
+          setUpdated(false);
+        }} /></label>
+      <button disabled={busy || saved === undefined || saved === fields}>保存字段</button>
+    </form>
+    {error && <div role="alert">{error}</div>}
+    {updated && <div role="status" className="success">脱敏字段已保存</div>}
+  </section>;
+}
+
+/** 返回分类日志页面；无需参数，读取失败时就地提示，系统日志自动重试。 */
+export function Logs() {
+  const [category, setCategory] = useState(categories[0]);
+  const [paused, setPaused] = useState(false);
+  const [revision, setRevision] = useState(0);
+  return <>
+    <section className="logs">
+      <div className="log-toolbar">
+        <div role="group" aria-label="日志分类">{categories.map(name => <button key={name}
+          aria-pressed={category === name} onClick={() => { setCategory(name); setPaused(false); }}>{name}</button>)}</div>
+        {category === '系统日志' && <button className="plain" onClick={() => setPaused(!paused)}>
+          {paused ? '恢复滚动' : '暂停滚动'}
+        </button>}
+      </div>
+      {category === '系统日志' && <SystemLog paused={paused} />}
+      {category === '操作日志' && <AuditTable key={revision} />}
+      {category === '访问日志' && <AccessTable key={revision} />}
+    </section>
+    <SensitiveFields onSaved={() => setRevision(current => current + 1)} />
+  </>;
+}
