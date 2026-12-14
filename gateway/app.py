@@ -9,7 +9,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, channels, events, logs, sources
+from . import auth, channels, config, events, logs, sources
+from .config_schema import ConfigError
 from .store import Store
 
 
@@ -21,6 +22,17 @@ def create_app() -> FastAPI:
     """创建单机应用；从 GATEWAY_HOME 加载持久化状态，存储异常时启动失败。"""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     store = app.state.store = Store(Path(os.getenv('GATEWAY_HOME', 'runtime')))
+
+    store.register_config('gateway_name', lambda value: _Settings(gateway_name=value))
+    store.register_config('sensitive_fields', logs.validate_config)
+    store.register_instance('sources', 'gitea', sources.validate_config)
+    store.register_instance('channels', 'webhook', channels.validate_config)
+    store.register_config_check(sources.check_secrets)
+    store.register_config_check(channels.check_tokens)
+
+    @app.exception_handler(ConfigError)
+    async def invalid_config(request, exc):
+        return JSONResponse({'detail': str(exc)}, status_code=422)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_input(request, exc):
@@ -54,10 +66,12 @@ def create_app() -> FastAPI:
     hooks = APIRouter(prefix='/hooks', dependencies=[Depends(auth.require_initialized)])
     admin.include_router(auth.admin)
     admin.include_router(channels.admin)
+    admin.include_router(config.admin)
     admin.include_router(sources.admin)
     with store.transaction() as db:
         sources.initialize(db)
         events.initialize(db)
+        channels.initialize(db, store.read_config())
     # 进程可能在返回成功后、后台任务开始前中断，按持久化状态恢复。
     events.process_pending(store)
     admin.include_router(events.admin)

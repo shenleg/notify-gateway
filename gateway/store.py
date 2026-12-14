@@ -3,12 +3,15 @@
 import os
 import secrets
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
+
+from .config_schema import ConfigError, Schema, parse_yaml
 
 
 class Store:
@@ -19,10 +22,13 @@ class Store:
         for name in ('config', 'credentials', 'data', 'logs'):
             (home / name).mkdir(mode=0o700, parents=True, exist_ok=True)
         self.config_path = home / 'config/gateway.yaml'
+        self._db = ContextVar('store_connection', default=None)
+        self._schema = Schema()
+        self._observed = None
+        # 诊断日志在业务库故障时仍需应用最近一次有效脱敏配置。
+        self.sensitive_fields = []
+        self.config_error = None
         self.bootstrap = home / 'credentials/bootstrap'
-        if not self.config_path.exists():
-            defaults = {'gateway_name': '内网通知网关', 'sources': [], 'channels': []}
-            self.config_path.write_text(yaml.safe_dump(defaults, allow_unicode=True))
         (home / 'credentials').chmod(0o700)
         self.credentials = home / 'credentials/admin.sqlite3'
         if self.credentials.exists():
@@ -38,13 +44,21 @@ class Store:
             db.execute('''CREATE TABLE IF NOT EXISTS auth.sessions (
                 digest BLOB PRIMARY KEY, expires INTEGER NOT NULL)''')
             db.execute('''CREATE TABLE IF NOT EXISTS auth.channel_tokens (
-                channel_id TEXT PRIMARY KEY, token TEXT NOT NULL)''')
+                channel_id TEXT PRIMARY KEY, token TEXT NOT NULL, url TEXT)''')
+            if 'url' not in {row['name'] for row in db.execute('PRAGMA auth.table_info(channel_tokens)')}:
+                db.execute('ALTER TABLE auth.channel_tokens ADD COLUMN url TEXT')
             db.execute('''CREATE TABLE IF NOT EXISTS channel_tests (
                 id INTEGER PRIMARY KEY, time TEXT NOT NULL, channel_id TEXT NOT NULL,
                 name TEXT NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL, http_status INTEGER)''')
             db.execute('''CREATE TABLE IF NOT EXISTS audit (
                 id INTEGER PRIMARY KEY, time TEXT NOT NULL, actor TEXT NOT NULL,
                 action TEXT NOT NULL, success INTEGER NOT NULL)''')
+            db.execute('''CREATE TABLE IF NOT EXISTS config_versions (
+                version INTEGER PRIMARY KEY, time TEXT NOT NULL, yaml TEXT NOT NULL)''')
+            # 已有历史时，配置挂载缺失是读取故障，不应生成空白版本覆盖实例。
+            if not self.config_path.exists() and not self.current_version(db):
+                defaults = {'gateway_name': '内网通知网关', 'sources': [], 'channels': []}
+                self.config_path.write_text(yaml.safe_dump(defaults, allow_unicode=True))
             if self.initialized(db):
                 if not db.execute('SELECT 1 FROM auth.password').fetchone():
                     raise RuntimeError('管理员凭据缺失，请检查凭据目录')
@@ -58,16 +72,86 @@ class Store:
                 with os.fdopen(fd, 'w') as out:
                     out.write(secrets.token_urlsafe() + '\n')
 
+    def register_config(self, key: str, validator: Callable) -> None:
+        """注册可选顶层 key 的普通值校验器 validator(value)；重复注册抛出 ValueError。"""
+        if key in self._schema.sections or key in self._schema.instances:
+            raise ValueError('配置分区已注册')
+        self._schema.sections[key] = validator
+
+    def register_instance(self, section: str, kind: str, validator: Callable) -> None:
+        """为来源或渠道 section 注册 kind 的实例校验器 validator(item)；非法或重复注册抛出 ValueError。"""
+        registry = self._schema.instances.get(section)
+        if registry is None or kind in registry:
+            raise ValueError('实例分区无效或类型已注册')
+        registry[kind] = validator
+
+    def register_config_check(self, validator: Callable) -> None:
+        """添加只读的跨分区检查 validator(config, db)；无返回值，校验时以 ValueError 表示拒绝。"""
+        self._schema.checks.append(validator)
+
     def read_config(self) -> dict:
-        """返回当前普通配置快照；文件或解析错误透传，修改前须先进入写事务。"""
-        return yaml.safe_load(self.config_path.read_text())
+        """返回宿主配置副本；手改错误沿用最后有效版本，无可用版本时拒绝启动。"""
+        db = self._db.get()
+        if db is None:
+            with self.transaction():
+                return self.read_config()
+        if self._observed is None:
+            # 注册完全部模块后才首次加载，此时启动流程尚未对外服务。
+            self._observed = self._file_stamp()
+            self._reload(db)
+        return yaml.safe_load(self.current_version(db)['yaml'])
+
+    @staticmethod
+    def current_version(db: sqlite3.Connection) -> sqlite3.Row | None:
+        """在 db 中返回最后通过校验的普通配置版本，首次加载前为空；查询失败透传。"""
+        return db.execute('SELECT * FROM config_versions ORDER BY version DESC LIMIT 1').fetchone()
+
+    def _file_stamp(self):
+        try:
+            stat = self.config_path.stat()
+            return stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns
+        except OSError:
+            return ()
+
+    def _reload(self, db):
+        previous = self.current_version(db)
+        try:
+            config = parse_yaml(self.config_path.read_text())
+            self._schema.validate(config, db)
+        except ConfigError as exc:
+            self.config_error = str(exc)
+        except (OSError, UnicodeError):
+            self.config_error = '无法读取 config/gateway.yaml，请检查文件和 UTF-8 编码'
+        else:
+            self.config_error = None
+            self.sensitive_fields[:] = config.get('sensitive_fields', [])
+            text = yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
+            if not previous or previous['yaml'] != text:
+                self._snapshot(db, text)
+                if previous:
+                    self.audit(db, '宿主机', 'config.reload')
+            return
+        if not previous:
+            raise RuntimeError(self.config_error)
+        self.sensitive_fields[:] = yaml.safe_load(previous['yaml']).get('sensitive_fields', [])
+        self.audit(db, '宿主机', 'config.reload', False)
+
+    @staticmethod
+    def _snapshot(db, text):
+        db.execute('INSERT INTO config_versions(time, yaml) VALUES (?, ?)',
+                   (datetime.now(UTC).isoformat(), text))
 
     def write_config(self, config: dict) -> None:
         """在调用方写事务中原子替换完整配置；序列化或落盘失败抛出并保留原文件。"""
         # 所有表单在获得同一把写锁后才读配置，避免并发更新覆盖其他分区。
+        self._schema.validate(config, self._db.get())
         pending = self.config_path.with_suffix('.pending')
-        pending.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
+        text = yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
+        self._snapshot(self._db.get(), text)
+        pending.write_text(text)
         pending.replace(self.config_path)
+        self.config_error = None
+        self.sensitive_fields[:] = config.get('sensitive_fields', [])
 
     @contextmanager
     def transaction(self, *, write: bool = True) -> Iterator[sqlite3.Connection]:
@@ -76,8 +160,20 @@ class Store:
             db.row_factory = sqlite3.Row
             # SQLite 默认回滚日志让跨库写入原子提交；不要单独对主库开启 WAL。
             db.execute('ATTACH DATABASE ? AS auth', (str(self.credentials),))
+            # 在业务事务前单独确认宿主修改：一次停用导致上报返回 403，也不能撤销热加载。
+            if self._observed is not None and self._file_stamp() != self._observed:
+                with db:
+                    db.execute('BEGIN IMMEDIATE')
+                    stamp = self._file_stamp()
+                    if stamp != self._observed:
+                        self._reload(db)
+                self._observed = stamp
             db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
-            yield db
+            token = self._db.set(db)
+            try:
+                yield db
+            finally:
+                self._db.reset(token)
 
     @staticmethod
     def audit(db: sqlite3.Connection, actor: str, action: str, success: bool = True) -> None:

@@ -5,6 +5,8 @@ import { api, type Audit } from './api';
 type SystemEntry = { id: number; time: string; level: string; message: string };
 type AccessEntry = { id: number; time: string; method: string; path: string; status: number; duration_ms: number };
 const actions: Record<string, string> = {
+  'config.reload': '加载宿主机配置', 'config.save': '保存 YAML 配置',
+  'config.rollback': '回滚配置', 'config.export': '导出配置',
   'source.create': '添加事件源', 'source.rotate': '更换事件源密钥',
   'source.enable': '启用事件源', 'source.disable': '停用事件源',
   channel_create: '新增渠道', channel_update: '修改渠道', channel_test: '测试发送',

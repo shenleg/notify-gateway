@@ -8,10 +8,31 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from . import events, gitea
+from .config_schema import ConfigError
 
 hooks = APIRouter()
 _PARSERS = {'gitea': gitea.parse}
 admin = APIRouter(prefix='/sources')
+
+
+class _SourceConfig(BaseModel, extra='forbid'):
+    id: str
+    type: Literal['gitea']
+    name: str = Field(min_length=1, max_length=64, pattern=r'\S')
+    enabled: bool = Field(strict=True)
+
+
+def validate_config(value: dict) -> None:
+    """校验 Gitea 实例公开字段 value；成功无返回值，非法值或密钥字段抛出 ValidationError。"""
+    _SourceConfig.model_validate(value)
+
+
+def check_secrets(config: dict, db: sqlite3.Connection) -> None:
+    """检查 config 中已启用的 Gitea 实例在 db 有验签凭据；缺失抛出 ConfigError，查询失败透传。"""
+    for index, source in enumerate(config['sources']):
+        if source['type'] == 'gitea' and source['enabled']:
+            if not db.execute('SELECT 1 FROM auth.source_secrets WHERE source_id=?', (source['id'],)).fetchone():
+                raise ConfigError(f'sources[{index}].id：请在事件源表单为该实例设置密钥')
 
 
 class _NewSource(BaseModel, extra='forbid'):

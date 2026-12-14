@@ -1,6 +1,14 @@
 /* 管理入口、表单与操作记录；使用内网主机本地字体。 */
 @import './channels.css';
 @import './sources.css';
+.config-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
+.config-bar strong { margin-right: auto; }
+.config-bar a { color: #154fa0; }
+.config label, .config textarea { margin-block: 12px; }
+.config p { margin: 8px 0 16px; }
+.config textarea, .config select { border: 1px solid #bcc9d7; border-radius: 7px; min-width: 0; width: 100%; padding: 10px; font: inherit; }
+.config textarea { height: 36svh; font: 14px/1.6 monospace; resize: vertical; tab-size: 2; }
+.config textarea[readonly] { background: #f3f6fa; }
 * { box-sizing: border-box; }
 body { margin: 0; background: #f3f6fa; color: #14263b; font: 15px/1.6 system-ui, sans-serif; }
 h1, h2 { margin: 0 0 20px; line-height: 1.35; }
