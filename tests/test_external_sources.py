@@ -142,6 +142,40 @@ def _report(client, source, key=_KEY, **fields):
     return client.post('/hooks/' + source, content=body, headers={'X-Build-Signature': signature})
 
 
+def test_external_yaml_and_credentials(serve, tmp_path, install):
+    """清单约束覆盖编辑器、手改和回滚；轮换后签名密钥不能混入或随历史恢复。"""
+    install()
+    config = '/api/admin/config'
+    with serve() as client:
+        _login(client, tmp_path)
+        source = client.post(_SOURCES, json=_NEW | {'enabled': True}).raise_for_status().json()
+        original = client.get(config).json()
+        assert yaml.safe_load(original['yaml'])['sources'] == [source]
+        for settings in [{'site': 'qa', 'signing': 'private-test'}, {'site': 'qa', 'other': 'private-test'},
+                         {}, {'site': ' '}]:
+            draft = yaml.safe_load(original['yaml'])
+            draft['sources'][0]['settings'] = settings
+            rejected = client.put(config, json={'version': original['version'], 'yaml': yaml.safe_dump(draft)})
+            assert rejected.status_code == 422 and 'sources[0].settings' in rejected.text
+            assert 'private-test' not in rejected.text
+        new_key = 'fictional-rotated'
+        client.patch(f"{_SOURCES}/{source['id']}", json={'settings': {'signing': new_key}}).raise_for_status()
+        path = tmp_path / 'config/gateway.yaml'
+        path.write_text(original['yaml'].replace('site: qa', 'site: beta'))
+        _report(client, source['id'], new_key).raise_for_status()
+        assert _records(client)[0]['data']['site'] == 'beta'
+        current = client.get(config).json()
+        history = config + '/versions'
+        client.post(f"{history}/{original['version']}/rollback",
+                    json={'version': current['version']}).raise_for_status()
+        assert _report(client, source['id']).status_code == 401
+        _report(client, source['id'], new_key, change_id='change-43').raise_for_status()
+        assert _records(client)[0]['data']['site'] == 'qa'
+        snapshots = ''.join(client.get(f"{history}/{v['version']}").text for v in client.get(history).json())
+        for secret in (_KEY, new_key, 'private-test'):
+            assert secret not in snapshots + client.get(config + '/export').text
+
+
 def test_signed_event_after_enable_and_restart(serve, tmp_path, install):
     """启用立即生效，重启保留；签名与去重按实例隔离，同一构建不同变化独立接收。"""
     install()

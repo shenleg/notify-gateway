@@ -1,7 +1,11 @@
 """主分支推送规则：管理绑定及默认关闭的中文示例。"""
 
-from fastapi import APIRouter, HTTPException, Request
+import sqlite3
+
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
+
+from .config_schema import ConfigError
 
 admin = APIRouter(prefix='/rules')
 
@@ -28,6 +32,16 @@ def validate_rule(rule: PushRule, config: dict) -> None:
         raise ValueError('请选择出站 Webhook 实例')
 
 
+def check_bindings(config: dict, db: sqlite3.Connection) -> None:
+    """核对 config 内规则与实例的绑定，不读取事务 db；失败抛出带分区的 ConfigError。"""
+    if 'push_rule' in config:
+        rule = PushRule.model_validate(config['push_rule'])
+        try:
+            validate_rule(rule, config)
+        except ValueError as exc:
+            raise ConfigError(f'push_rule：{exc}') from None
+
+
 def evaluate(event: dict, config: dict) -> tuple[str | None, str]:
     """按 config 试算统一 event，返回命中渠道 ID 和原因；配置字段非法时抛出 ValidationError。"""
     rule = PushRule(**config.get('push_rule', {}))
@@ -50,10 +64,6 @@ def _save(request: Request, rule: PushRule):
     store = request.app.state.store
     with store.transaction() as db:
         config = store.read_config()
-        try:
-            validate_rule(rule, config)
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from None
         previous = config.get('push_rule', {}).get('enabled', False)
         action = 'rule.enable' if rule.enabled else 'rule.disable'
         store.audit(db, request.state.actor, action if previous != rule.enabled else 'rule.update')

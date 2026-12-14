@@ -1,9 +1,12 @@
 """管理人员目录，来源账号归属与联系方式共用 Store 的普通配置。"""
 
+import sqlite3
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
+
+from .config_schema import ConfigError
 
 admin = APIRouter(prefix='/people')
 
@@ -22,9 +25,46 @@ class _Person(BaseModel, extra='forbid', str_strip_whitespace=True):
     email: str | None = Field(default=None, pattern=r'^[^@\s,;<>]+@[^@\s,;<>]+$')
 
 
+class _PersonConfig(_Person):
+    id: str = Field(pattern=r'^[a-zA-Z0-9_-]+$', max_length=128)
+
+
+class _Directory(BaseModel):
+    people: list[_PersonConfig]
+
+
+def validate_config(value: list[dict]) -> None:
+    """校验普通配置 value 中的人员及联系方式；成功无返回值，格式错误抛出 ValidationError。"""
+    _Directory(people=value)
+
+
 def _usable(account: str) -> bool:
     # 历史事件中的脱敏占位符不是账号，不能把不同操作人关联给同一个人。
     return bool(account) and account != '***' and account == account.strip()
+
+
+class _Conflict(ConfigError):
+    """标记人员归属冲突，供人员表单区分并发认领和普通输入错误。"""
+
+
+def check_accounts(config: dict, db: sqlite3.Connection) -> None:
+    """按 config 核对人员标识和账号归属，无需查询 db；引用无效或重复时抛出 ConfigError。"""
+    sources = {source['id'] for source in config['sources']}
+    ids, seen = set(), set()
+    for index, person in enumerate(config.get('people', [])):
+        if person['id'] in ids:
+            raise _Conflict(f'people[{index}].id：人员标识重复')
+        ids.add(person['id'])
+        for offset, link in enumerate(person['accounts']):
+            path = f'people[{index}].accounts[{offset}]'
+            if link['source_id'] not in sources:
+                raise ConfigError(f'{path}.source_id：请选择已配置的事件源实例')
+            if not _usable(link['account']):
+                raise ConfigError(f'{path}.account：请填写未脱敏的来源账号，不要带首尾空格')
+            key = link['source_id'], link['account']
+            if key in seen:
+                raise _Conflict(f'{path}：同一事件源实例的账号只能关联一次')
+            seen.add(key)
 
 
 def resolve_person(config: dict, source_id: str, account: str) -> dict:
@@ -38,7 +78,7 @@ def resolve_person(config: dict, source_id: str, account: str) -> dict:
     result = {'status': 'unmapped'}
     for person in config.get('people', []):
         if any(link['source_id'] == source_id and link['account'] == account for link in person['accounts']):
-            # 手工修改配置可能绕过表单的唯一性检查，不可按排列顺序选择收件人。
+            # 独立解析未经网关校验的配置快照时，不可按排列顺序选择收件人。
             if result['status'] == 'mapped':
                 return {'status': 'ambiguous'}
             result = {'status': 'mapped', 'person_id': person['id'], 'name': person['name'],
@@ -71,12 +111,6 @@ def _save(request: Request, value: _Person, person_id: str | None):
     person = {'id': person_id or uuid4().hex, **value.model_dump()}
     with store.transaction() as db:
         config = store.read_config()
-        source_ids = {source['id'] for source in config['sources']}
-        for link in value.accounts:
-            if link.source_id not in source_ids:
-                raise HTTPException(422, '请选择已配置的事件源实例')
-            if not _usable(link.account):
-                raise HTTPException(422, '请填写未脱敏的来源账号，不要带首尾空格')
         people = config.setdefault('people', [])
         if person_id is None:
             people.append(person)
@@ -87,14 +121,9 @@ def _save(request: Request, value: _Person, person_id: str | None):
                     break
             else:
                 raise HTTPException(404, '未找到此人')
-        # 在同一个写事务中核对替换后的完整目录，避免两个请求同时认领同一账号。
-        seen = set()
-        for entry in people:
-            for link in entry['accounts']:
-                key = link['source_id'], link['account']
-                if key in seen:
-                    raise HTTPException(409, '同一事件源实例的账号只能关联一次')
-                seen.add(key)
         store.audit(db, request.state.actor, 'person.update' if person_id else 'person.create')
-        store.write_config(config)
+        try:
+            store.write_config(config)
+        except _Conflict as exc:
+            raise HTTPException(409, str(exc)) from None
     return person

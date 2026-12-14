@@ -6,6 +6,8 @@ type SystemEntry = { id: number; time: string; level: string; message: string };
 type AccessEntry = { id: number; time: string; method: string; path: string; status: number; duration_ms: number };
 const actions: Record<string, string> = {
   'person.create': '新增人员', 'person.update': '修改人员',
+  'config.reload': '加载宿主机配置', 'config.save': '保存 YAML 配置',
+  'config.rollback': '回滚配置', 'config.export': '导出配置',
   'source.create': '添加事件源', 'source.rotate': '更换事件源密钥',
   'source.update': '修改事件源设置',
   'source.enable': '启用事件源', 'source.disable': '停用事件源',

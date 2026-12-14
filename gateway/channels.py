@@ -1,5 +1,6 @@
 """投递渠道实例管理，普通配置与实例凭据在同一写锁下分别保存。"""
 
+import sqlite3
 from datetime import UTC, datetime
 from typing import Literal
 from uuid import uuid4
@@ -8,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from . import webhook
+from .config_schema import ConfigError
 from .delivery_result import SendResult
 from .store import Store
 
@@ -15,13 +17,47 @@ from .store import Store
 admin = APIRouter(prefix='/channels')
 
 
-class _WebhookForm(BaseModel, extra='forbid'):
+class _WebhookSettings(BaseModel, extra='forbid'):
     type: Literal['webhook']
     name: str = Field(min_length=1, max_length=64, pattern=r'\S')
     url: str = Field(min_length=1, max_length=2048)
     enabled: bool = Field(strict=True)
     auth: Literal['none', 'bearer']
+
+
+class _WebhookForm(_WebhookSettings):
     token: str | None = Field(default=None, exclude=True, max_length=4096, pattern=r'^[!-~]+$')
+
+
+class _WebhookConfig(_WebhookSettings):
+    id: str
+
+
+def validate_config(value: dict) -> None:
+    """校验普通 Webhook 实例 value；非法字段或含凭据的地址抛出 ValueError。"""
+    instance = _WebhookConfig.model_validate(value)
+    try:
+        webhook.parse_address(instance.url)
+    except ValueError:
+        raise ConfigError('url 必须是无认证信息、查询参数和片段的 HTTP(S) 地址') from None
+
+
+def initialize(db: sqlite3.Connection, config: dict) -> None:
+    """首次升级按有效 config 补充旧版令牌的授权端点；无返回值，db 写入失败透传。"""
+    for channel in config['channels']:
+        if channel['type'] == 'webhook' and channel['auth'] == 'bearer':
+            db.execute('UPDATE auth.channel_tokens SET url=? WHERE channel_id=? AND url IS NULL',
+                       (channel['url'], channel['id']))
+
+
+def check_tokens(config: dict, db: sqlite3.Connection) -> None:
+    """校验 config 中的令牌与 db 中授权端点一致；不一致抛出 ConfigError，数据库异常透传。"""
+    for index, channel in enumerate(config['channels']):
+        if channel['type'] == 'webhook' and channel['auth'] == 'bearer':
+            row = db.execute('SELECT url FROM auth.channel_tokens WHERE channel_id=?',
+                             (channel['id'],)).fetchone()
+            if not row or (row['url'] and row['url'] != channel['url']):
+                raise ConfigError(f'channels[{index}].url：请在渠道表单为该地址指定令牌')
 
 
 @admin.get('')
@@ -57,7 +93,8 @@ def _save(request: Request, form: _WebhookForm, channel_id: str | None):
                 raise HTTPException(422, '未启用认证时请勿填写令牌')
             db.execute('DELETE FROM auth.channel_tokens WHERE channel_id=?', (key,))
         elif form.token:
-            db.execute('INSERT OR REPLACE INTO auth.channel_tokens VALUES (?, ?)', (key, form.token))
+            db.execute('INSERT OR REPLACE INTO auth.channel_tokens VALUES (?, ?, ?)',
+                       (key, form.token, form.url))
         elif not existing or existing['auth'] != 'bearer' or existing['url'] != form.url:
             # 地址改变时旧端点的令牌不能被静默带给新端点。
             raise HTTPException(422, '首次启用认证或更换地址时必须填写 Bearer 令牌')
@@ -91,10 +128,13 @@ def send_once(store: Store, *, channel_id: str, address: str, message: str,
             return SendResult('permanent', '渠道不存在或未启用')
         token = None
         if channel['auth'] == 'bearer':
-            row = db.execute('SELECT token FROM auth.channel_tokens WHERE channel_id=?',
+            row = db.execute('SELECT token, url FROM auth.channel_tokens WHERE channel_id=?',
                              (channel_id,)).fetchone()
             if not row:
                 return SendResult('permanent', '渠道凭据缺失')
+            # 排队任务固定旧地址；只允许同一端点轮换凭据，不能把新端点的令牌发给旧端点。
+            if row['url'] != address:
+                return SendResult('permanent', '渠道凭据未授权此投递地址')
             token = row['token']
     return webhook.send_once(address=address, token=token, message=message,
                              notification_id=notification_id, delivery_id=delivery_id)

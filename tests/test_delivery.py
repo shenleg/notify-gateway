@@ -163,6 +163,30 @@ def test_kill_before_first_send(serve, tmp_path):
         assert len(received) == 2 and len(blocked) == 1
 
 
+def test_queued_task_cannot_reuse_another_endpoints_token(serve, tmp_path):
+    """队列冻结旧地址，换址后的新令牌不得发往旧地址，也不能将旧任务改投新地址。"""
+    release = Event()
+    with (_receiver(release=release) as (old, received), _receiver() as (new, redirected),
+          serve() as client):
+        _login(client, tmp_path)
+        form = _bind(client, old)
+        client.put(_RULE, json=form).raise_for_status()
+        try:
+            first = _push(client, form['source_id'], payload=_MAIN).json()['trace_id']
+            _wait_task(client, first, 'sending')
+            second = _push(client, form['source_id'], payload=_MAIN | {'after': 'e' * 40}).json()['trace_id']
+            _wait_task(client, second, 'pending')
+            client.put(f"/api/admin/channels/{form['channel_id']}", json={
+                'type': 'webhook', 'url': new, 'name': '迁移后', 'enabled': True,
+                'auth': 'bearer', 'token': 'fictional-new-site'}).raise_for_status()
+        finally:
+            release.set()
+        _wait_task(client, first, 'success')
+        task = _wait_task(client, second, 'permanent')
+        assert task['address'] == old and len(received) == 1 and not redirected
+        assert '地址' in task['attempts'][0]['detail']
+
+
 def test_rule_and_trace_in_browser(serve, tmp_path):
     """手机宽度下启用规则，追踪实际被拒请求，确认渠道测试不改变正式记录。"""
     with _receiver(400) as (url, received), serve() as client, sync_playwright() as playwright:

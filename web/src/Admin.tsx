@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
 import { Channels } from './Channels';
+import { Config } from './Config';
 import { Events } from './Events';
 import { Logs, AuditTable } from './Logs';
 import { People } from './People';
@@ -16,6 +17,7 @@ const pages = [
   { id: 'rules', label: '通知规则', component: Rules },
   { id: 'events', label: '事件记录', component: Events },
   { id: 'logs', label: '日志查询', component: Logs },
+  { id: 'config', label: '配置管理', component: Config },
 ];
 
 function Settings({ saved, onSave }: { saved: string; onSave: (name: string) => void }) {

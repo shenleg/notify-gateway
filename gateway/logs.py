@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -52,6 +52,13 @@ class _Settings(BaseModel, extra='forbid', str_strip_whitespace=True):
     sensitive_fields: list[str] = Field(max_length=128)
 
 
+def validate_config(value: list[str]) -> None:
+    """检查日志字段 value 是否可用于脱敏；成功无返回值，格式不合法抛出 ValueError。"""
+    fields = _Settings(sensitive_fields=value).sensitive_fields
+    if any(not _normalize(key) or ',' in key or '，' in key for key in fields):
+        raise ValueError('请填写有效的字段名')
+
+
 @admin.get('/settings')
 def _settings(request: Request):
     return {'sensitive_fields': request.app.state.sensitive_fields}
@@ -60,23 +67,19 @@ def _settings(request: Request):
 @admin.put('/settings')
 def _save_settings(request: Request, settings: _Settings):
     fields = list(dict.fromkeys(settings.sensitive_fields))
-    if any(not _normalize(key) or ',' in key or '，' in key for key in fields):
-        raise HTTPException(422, '请填写有效的字段名')
     store = request.app.state.store
     with store.transaction() as db:
         config = store.read_config()
         config['sensitive_fields'] = fields
         store.audit(db, request.state.actor, 'log_settings')
         store.write_config(config)
-        request.app.state.sensitive_fields = fields
     return {'sensitive_fields': fields}
 
 
 def install(app: FastAPI, startup_errors: Iterable[str] = ()) -> None:
     """为 app 初始化访问记录并保存安全的启动诊断 startup_errors；目录或数据库异常透传。"""
     home = app.state.store.home
-    config = app.state.store.read_config()
-    app.state.sensitive_fields = _Settings(sensitive_fields=config.get('sensitive_fields', [])).sensitive_fields
+    app.state.sensitive_fields = app.state.store.sensitive_fields
     with closing(_connect(home)) as db, db:
         db.execute('''CREATE TABLE IF NOT EXISTS access (
             id INTEGER PRIMARY KEY, time TEXT NOT NULL, method TEXT NOT NULL,
