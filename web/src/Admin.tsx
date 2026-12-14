@@ -4,12 +4,14 @@ import { api } from './api';
 import { Channels } from './Channels';
 import { Events } from './Events';
 import { Logs, AuditTable } from './Logs';
+import { Rules } from './Rules';
 import { Sources } from './Sources';
 
 const pages = [
   { id: 'settings', label: '网关管理', component: Settings },
   { id: 'sources', label: '事件源', component: Sources },
   { id: 'channels', label: '投递渠道', component: Channels },
+  { id: 'rules', label: '通知规则', component: Rules },
   { id: 'events', label: '事件记录', component: Events },
   { id: 'logs', label: '日志查询', component: Logs },
 ];

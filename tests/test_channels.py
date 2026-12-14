@@ -24,8 +24,8 @@ def _login(client, home):
 
 
 @contextmanager
-def _receiver(status=202, redirect=None):
-    """按状态码和可选重定向地址应答，提供本地端点和实收请求；套接字异常透传。"""
+def _receiver(status=202, redirect=None, release=None):
+    """按状态码和可选重定向应答，可用 release 暂缓响应；提供端点和实收请求，网络异常透传。"""
     requests = []
 
     class Receiver(BaseHTTPRequestHandler):
@@ -35,6 +35,8 @@ def _receiver(status=202, redirect=None):
             """记录一次请求并回送脱敏测试用的虚构敏感值；网络错误透传。"""
             data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             requests.append((self.path, self.headers, data))
+            if release is not None:
+                release.wait(10)  # 超过网关发送超时，让测试决定何时返回确认。
             if status is None:  # 已收到报文却未回复，不能断言发送失败。
                 return
             self.send_response(status, 'private-reason')
@@ -87,6 +89,7 @@ def test_explicit_target(serve, tmp_path):
         assert audit['action'] == 'channel_test' and audit['success']
         # 接入事件记录后，渠道测试仍只能留下测试和审计记录。
         assert client.get('/api/admin/events').raise_for_status().json() == []
+        assert client.get('/api/admin/deliveries').raise_for_status().json() == []
         assert 'private-' not in result.text and 'example-ops' not in result.text
 
 

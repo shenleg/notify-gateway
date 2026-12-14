@@ -7,7 +7,7 @@ from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import events, gitea
+from . import events, gitea, worker
 
 hooks = APIRouter()
 _PARSERS = {'gitea': gitea.parse}
@@ -98,5 +98,5 @@ def _receive(source_id: str, request: Request, tasks: BackgroundTasks, body: byt
             raise HTTPException(503, '事件源凭据不可用')
         event = _PARSERS[source['type']](request.headers, body, row['secret'])
         receipt = events.accept(db, source_id, event, request.app.state.sensitive_fields)
-    tasks.add_task(events.process_pending, store)
+    tasks.add_task(worker.process_pending, store, request.app.state.wake)
     return receipt

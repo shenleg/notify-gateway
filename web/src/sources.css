@@ -10,3 +10,10 @@
 .events dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 20px; font-size: 14px; }
 .events dt { color: #52647a; }
 .events dd { margin: 0; }
+.events .delivery { border-left: 3px solid #dceafb; padding-left: 14px; }
+.events .delivery-message { white-space: pre-wrap; }
+.admin .rules form { flex-direction: column; align-items: stretch; max-width: 620px; }
+.rules label { min-width: 0; }
+.rules .rule-enable { display: flex; align-items: center; gap: 10px; }
+.rule-enable input { width: 18px; min-height: 18px; }
+.rules p { margin: 14px 0 0; }

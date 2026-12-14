@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Request
 
+from . import deliveries, rules, templates
 from .logs import redact
 from .store import Store
 
@@ -40,9 +41,21 @@ def accept(db: sqlite3.Connection, source_id: str, event: dict, sensitive_fields
 def process_pending(store: Store) -> None:
     """在 store 中结算待处理事件；无返回值，事务失败透传且保留待处理状态。"""
     with store.transaction() as db:
-        # 当前没有已启用的路由规则；未匹配不等于发送失败。
-        db.execute("""UPDATE events SET status='unmatched', reason='未匹配任何路由规则'
-                      WHERE status='pending'""")
+        config = store.read_config()
+        rows = db.execute("SELECT * FROM events WHERE status='pending'").fetchall()
+        for row in rows:
+            event = json.loads(row['envelope']) | {'source_id': row['source_id']}
+            channel_id, reason = rules.evaluate(event, config)
+            status = 'matched' if channel_id else 'unmatched'
+            if channel_id:
+                channel = next((c for c in config['channels'] if c['id'] == channel_id), None)
+                if channel and channel['enabled']:
+                    # 事件结算与队列入库不可拆分，否则两者之间强停会漏发或重复建任务。
+                    deliveries.enqueue(db, row['trace_id'], channel_id, channel['url'], templates.render(event))
+                else:
+                    reason += '，渠道不存在或未启用'
+            db.execute('UPDATE events SET status=?, reason=? WHERE trace_id=?',
+                       (status, reason, row['trace_id']))
 
 
 @admin.get('/events')

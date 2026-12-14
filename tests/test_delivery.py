@@ -1,0 +1,206 @@
+"""用真实 HTTP、受控接收端及网关进程核对主分支推送的完整处理结果。"""
+
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+
+import yaml
+from playwright.sync_api import expect, sync_playwright
+
+from test_channels import _create as _channel, _receiver
+from test_sources import _ACCOUNT, _PUSH, _SECRET, _create as _source, _login, _push, _records
+
+_MAIN = _PUSH | {'ref': 'refs/heads/main'}
+
+_RULE = '/api/admin/rules/push'
+
+
+def _bind(client, url):
+    """为管理会话创建事件源和指向 url 的渠道，返回启用表单；HTTP 错误透传。"""
+    return {'enabled': True, 'source_id': _source(client), 'repository': 'lab/game', 'branch': 'main',
+            'channel_id': _channel(client, url, auth='bearer', token='example-channel')}
+
+
+def test_rule_configuration(serve, tmp_path):
+    """中文示例默认关闭，启用前校验绑定，表单与 YAML 一致且操作留痕、凭据不外泄。"""
+    with _receiver() as (url, received), serve() as client:
+        assert client.get(_RULE).status_code == 401
+        _login(client, tmp_path)
+        initial = client.get(_RULE).raise_for_status().json()
+        assert not initial['enabled'] and not initial['channel_id'] and not initial['source_id']
+        form = _bind(client, url)
+        for invalid in [{'source_id': 'missing'}, {'repository': '  '}, {'branch': ''},
+                        {'channel_id': 'missing'}, {'url': url}, {'enabled': 'true'}]:
+            assert client.put(_RULE, json=form | invalid).status_code == 422
+        assert client.get(_RULE).json() == initial
+        for enabled in [True, False]:
+            form['enabled'] = enabled
+            assert client.put(_RULE, json=form).raise_for_status().json() == form
+            config = (tmp_path / 'config/gateway.yaml').read_text()
+            assert client.get(_RULE).json() == yaml.safe_load(config)['push_rule'] == form
+            audit = client.get('/api/admin/audit').raise_for_status()
+            for secret in (_SECRET, 'example-channel'):
+                assert secret not in config + audit.text
+        assert [row['action'] for row in audit.json()[:2]] == ['rule.disable', 'rule.enable']
+        assert not received
+
+
+def test_exact_binding(serve, tmp_path):
+    """未启用、同名其他实例、错误仓库、其他分支及同名标签均不通知，保留各自原因。"""
+    with _receiver() as (url, received), serve() as client:
+        _login(client, tmp_path)
+        form = _bind(client, url)
+        source = form['source_id']
+        _push(client, source, payload=_MAIN).raise_for_status()
+        assert _records(client)[0]['status'] == 'unmatched'
+        client.put(_RULE, json=form).raise_for_status()
+        other = _source(client, '另一个实例')
+        wrong = _MAIN | {'repository': {'id': 72, 'full_name': 'lab/other'}}
+        for instance, payload, reason in [(other, _MAIN, '事件源'), (source, wrong, '仓库'),
+                                          (source, _PUSH, '分支'),
+                                          (source, _MAIN | {'ref': 'refs/tags/main'}, '分支')]:
+            _push(client, instance, payload=payload).raise_for_status()
+            latest = _records(client)[0]
+            assert latest['status'] == 'unmatched' and reason in latest['reason']
+        assert not received
+
+
+_DELIVERIES = '/api/admin/deliveries'
+
+
+def _wait_task(client, trace, status):
+    """通过管理会话等待 trace 唯一任务达到指定状态，返回任务；超时或 HTTP 错误抛出。"""
+    deadline = time.monotonic() + 4  # 在慢接收端的发送超时之前必须能读到在途任务。
+    while time.monotonic() < deadline:
+        tasks = client.get(_DELIVERIES, params={'trace_id': trace}).raise_for_status().json()
+        if tasks:
+            [task] = tasks
+            assert task['trace_id'] == trace
+            if task['status'] == status:
+                return task
+        time.sleep(0.03)
+    raise AssertionError(f'{trace} 未进入 {status}：{tasks}')
+
+
+def test_concurrent_push_to_slow_receiver(serve, tmp_path):
+    """响应尚未放行时并发重投均收到确认；唯一任务、通知及其尝试与实收请求一致。"""
+    release = Event()
+    with _receiver(release=release) as (url, received), serve() as client:
+        _login(client, tmp_path)
+        form = _bind(client, url)
+        client.put(_RULE, json=form).raise_for_status()
+
+        def report(_):
+            """忽略序号，以不同请求编号上报同一 Push，返回 202 回执；网络或断言失败透传。"""
+            response = _push(client, form['source_id'], payload=_MAIN)
+            assert response.status_code == 202
+            return response.json()
+
+        try:
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                receipts = list(pool.map(report, range(8)))
+            [trace] = {r['trace_id'] for r in receipts}
+            assert sum(not r['duplicate'] for r in receipts) == 1
+            [event] = _records(client)
+            assert event['status'] == 'matched' and event['duplicates'] == 7
+            assert '主分支推送' in event['reason'] and event['trace_id'] == trace
+            sending = _wait_task(client, trace, 'sending')
+            assert sending['address'] == url and sending['channel_id'] == form['channel_id']
+        finally:
+            release.set()
+        task = _wait_task(client, trace, 'success')
+        [(path, headers, body)] = received
+        assert path == '/receive' and headers['Authorization'] == 'Bearer example-channel'
+        assert task['delivery_id'] == sending['delivery_id'] != task['notification_id']
+        assert body == {key: task[key] for key in ('notification_id', 'delivery_id', 'message')}
+        for text in ('lab/game', 'main', 'alice', '推送', '修复启动'):
+            assert text in body['message']
+        [attempt] = task['attempts']
+        assert attempt['status'] == 'success' and attempt['http_status'] == 202
+        assert event['received_at'] <= task['created_at'] <= attempt['started_at'] <= attempt['finished_at']
+        assert 'private-' not in str(task) and 'example-channel' not in str(task)
+        client.post('/api/admin/logout').raise_for_status()
+        assert client.get(_DELIVERIES).status_code == 401
+
+
+def test_kill_before_first_send(serve, tmp_path):
+    """强停时分别存在已成功、在途、待首次发送的任务，重启只恢复待发项，保留原标识与正文。"""
+    release = Event()
+    with _receiver() as (url, received), _receiver(None, release=release) as (slow, blocked):
+        with serve(crash=True) as client:
+            _login(client, tmp_path)
+            form = _bind(client, url)
+            source = form['source_id']
+            client.put(_RULE, json=form).raise_for_status()
+            done = _push(client, source, payload=_MAIN).raise_for_status().json()['trace_id']
+            successful = _wait_task(client, done, 'success')
+            # 用另一受控端点占住发送线程，不依赖机器速度猜测进程的强停时刻。
+            client.put(_RULE, json=form | {'channel_id': _channel(client, slow)}).raise_for_status()
+            second = _MAIN | {'before': 'b' * 40, 'after': 'c' * 40}
+            busy = _push(client, source, payload=second).raise_for_status().json()['trace_id']
+            _wait_task(client, busy, 'sending')
+            client.put(_RULE, json=form).raise_for_status()
+            third = _MAIN | {'before': 'c' * 40, 'after': 'd' * 40,
+                             'head_commit': {'message': '排队中的修复'}}
+            receipt = _push(client, source, payload=third)
+            assert receipt.status_code == 202
+            trace = receipt.json()['trace_id']
+            pending = _wait_task(client, trace, 'pending')
+            assert not pending['attempts'] and len(received) == len(blocked) == 1
+        release.set()
+        assert len(received) == 1
+        with serve() as client:
+            client.post('/api/login', json=_ACCOUNT).raise_for_status()
+            recovered = _wait_task(client, trace, 'success')
+            assert recovered['delivery_id'] == pending['delivery_id']
+            assert len(recovered['attempts']) == 1 and '排队中的修复' in pending['message']
+            assert received[1][2] == {key: pending[key] for key in ('delivery_id', 'notification_id', 'message')}
+            assert _wait_task(client, done, 'success') == successful
+            [interrupted] = _wait_task(client, busy, 'unknown')['attempts']
+            assert interrupted['status'] == 'unknown' and interrupted['finished_at']
+            assert _push(client, source, payload=third).json() == {'trace_id': trace, 'duplicate': True}
+        assert len(received) == 2 and len(blocked) == 1
+
+
+def test_rule_and_trace_in_browser(serve, tmp_path):
+    """手机宽度下启用规则，追踪实际被拒请求，确认渠道测试不改变正式记录。"""
+    with _receiver(400) as (url, received), serve() as client, sync_playwright() as playwright:
+        _login(client, tmp_path)
+        form = _bind(client, url)
+        browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
+        page = browser.new_page(viewport={'width': 390, 'height': 844})
+        page.goto(str(client.base_url))
+        page.get_by_label('管理员账号').fill(_ACCOUNT['username'])
+        page.get_by_label('密码', exact=True).fill(_ACCOUNT['password'])
+        page.get_by_role('button', name='登录', exact=True).click()
+        page.get_by_role('link', name='通知规则').click(timeout=4000)
+        expect(page.get_by_role('heading', name='主分支推送')).to_be_visible()
+        enabled = page.get_by_label('启用规则')
+        expect(enabled).not_to_be_checked()
+        expect(page.get_by_label('出站实例')).to_have_value('')
+        page.get_by_label('事件源实例').select_option(form['source_id'])
+        page.get_by_label('仓库全名').fill(form['repository'])
+        page.get_by_label('分支名称').fill(form['branch'])
+        page.get_by_label('出站实例').select_option(form['channel_id'])
+        enabled.check()
+        page.get_by_role('button', name='保存规则').click()
+        expect(page.get_by_text('规则已保存')).to_be_visible()
+        assert yaml.safe_load((tmp_path / 'config/gateway.yaml').read_text())['push_rule'] == form
+        page.reload()
+        expect(page.get_by_label('启用规则')).to_be_checked()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        trace = _push(client, form['source_id'], payload=_MAIN).raise_for_status().json()['trace_id']
+        task = _wait_task(client, trace, 'permanent')
+        events = _records(client)
+        client.post('/api/admin/channels/test', json={'channel_id': form['channel_id']}).raise_for_status()
+        assert len(received) == 2 and received[1][2]['message'] == '通知网关测试消息'
+        assert _records(client) == events and client.get(_DELIVERIES).json() == [task]
+        page.get_by_role('link', name='事件记录').click()
+        page.get_by_text('查看详情', exact=True).click()
+        for text in (trace, received[0][2]['notification_id'], received[0][2]['delivery_id'], url,
+                     '命中主分支推送', 'HTTP 400', '修复启动'):
+            expect(page.get_by_text(text)).to_be_visible()
+        assert 'example-channel' not in page.content() and 'private-' not in page.content()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        browser.close()
