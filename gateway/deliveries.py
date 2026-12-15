@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from .delivery_result import SendResult
 from .notification_controls import control_predicate, delivery_mode
+from .resend import blocked_reason
 from .store import Store
 
 admin = APIRouter()
@@ -71,6 +72,8 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
         db.execute("""UPDATE deliveries AS d SET (source_id,event_type)=(
             SELECT e.source_id,json_extract(e.envelope,'$.type') FROM notifications n
             JOIN events e ON e.trace_id=n.trace_id WHERE n.notification_id=d.notification_id)""")
+    if 'retry_after_attempt_id' not in columns:
+        db.execute('ALTER TABLE deliveries ADD COLUMN retry_after_attempt_id INTEGER NOT NULL DEFAULT 0')
     db.execute('CREATE INDEX IF NOT EXISTS due_tasks ON deliveries(next_retry_at) WHERE next_retry_at IS NOT NULL')
     db.execute('CREATE INDEX IF NOT EXISTS notification_tasks ON deliveries(notification_id)')
     db.execute("CREATE INDEX IF NOT EXISTS ready_tasks ON deliveries(status) WHERE status='pending'")
@@ -134,7 +137,10 @@ def finish(db: sqlite3.Connection, delivery_id: str, result: SendResult, store: 
         recovered = db.execute('SELECT recovery_status,suppress_retry FROM deliveries WHERE delivery_id=?', (delivery_id,)).fetchone()
         if recovered['recovery_status'] is None and not recovered['suppress_retry']:
             intervals = retry_policy(store.read_config()).intervals_seconds
-            count = db.execute('SELECT COUNT(*) FROM attempts WHERE delivery_id=?', (delivery_id,)).fetchone()[0]
+            # 补发开启新一轮调度，但旧尝试仍属于同一个投递任务。
+            count = db.execute('''SELECT COUNT(*) FROM attempts WHERE delivery_id=? AND id >
+                               (SELECT retry_after_attempt_id FROM deliveries WHERE delivery_id=?)''',
+                               (delivery_id, delivery_id)).fetchone()[0]
             if count <= len(intervals):
                 due = (now + timedelta(seconds=intervals[count - 1])).isoformat()
             else:
@@ -160,8 +166,11 @@ def _list(request: Request, trace_id: str | None = None):
                                   (row['delivery_id'],))
             record = dict(row)
             record.pop('suppress_retry')
-            records.append(record | {'attempts': [dict(item) for item in attempts],
-                                     'control_mode': delivery_mode(db, row['delivery_id'])})
+            record.pop('retry_after_attempt_id')
+            mode = delivery_mode(db, row['delivery_id'])
+            record['resend_blocked_reason'] = blocked_reason(
+                row['status'], row['next_retry_at'], row['recovery_status'], mode)
+            records.append(record | {'attempts': [dict(item) for item in attempts], 'control_mode': mode})
         return records
 
 

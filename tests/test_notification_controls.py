@@ -2,6 +2,7 @@
 
 import os
 import time
+from threading import Event
 
 import pytest
 from playwright.sync_api import expect, sync_playwright
@@ -161,4 +162,74 @@ def test_notification_controls_browser(serve, tmp_path):
             expect(page.get_by_text('已关闭通知，取消 1 个任务。', exact=True)).to_be_visible()
             _states(client, trace, {channel: 'cancelled'})
             expect(page.get_by_text('关闭通知 · 全局 · 取消 1 个任务')).to_be_visible()
+            page.get_by_role('link', name='事件记录').click()
+            page.get_by_text('查看详情', exact=True).click()
+            expect(page.get_by_text('投递任务 · 已取消')).to_be_visible()
+            expect(page.get_by_text('全局已关闭通知', exact=True)).to_be_visible()
             assert not received
+
+
+def test_resend_obeys_close_and_pause(serve, tmp_path):
+    """已失败原任务在关闭时拒绝补发；暂停只排队，恢复后仍用原投递标识。"""
+    code = 400
+    with _receiver(lambda: code) as (url, received), serve() as client:
+        _login(client, tmp_path)
+        binding = _bind(client, url)
+        channel = binding['channel_id']
+        client.put(_RULES, json=[_rule(binding)]).raise_for_status()
+        trace = _emit(client, binding, 'a')
+        [failed] = _states(client, trace, {channel: 'permanent'})
+        scope = {'scope': 'rule', 'key': 'team'}
+        preview = client.post(_CONTROL + '/preview', json=scope).raise_for_status().json()
+        assert preview['cancel_count'] == 0
+        client.put(_CONTROL, json=scope | {'mode': 'closed', 'confirmation': preview['confirmation']}).raise_for_status()
+        code = 202
+        resend = _DELIVERIES + '/resend'
+        task_id = failed['delivery_id']
+        assert client.post(resend, json={'trace_id': trace}).raise_for_status().json() == {
+            'queued': [], 'skipped': [{'delivery_id': task_id, 'reason': 'notification_closed'}]}
+        [blocked] = _states(client, trace, {channel: 'permanent'})
+        assert blocked['resend_blocked_reason'] == 'notification_closed'
+        client.put(_CONTROL, json=scope | {'mode': 'paused'}).raise_for_status()
+        assert client.post(resend, json={'delivery_ids': [task_id]}).raise_for_status().json()['queued'] == [task_id]
+        [paused] = _states(client, trace, {channel: 'pending'})
+        assert paused['attempts'] == failed['attempts'] and len(received) == 1
+        client.put(_CONTROL, json=scope | {'mode': 'open'}).raise_for_status()
+        [done] = _states(client, trace, {channel: 'success'})
+        assert done['delivery_id'] == task_id and len(received) == 2
+
+
+def test_close_cancels_retry_but_does_not_retract_inflight_request(serve, tmp_path):
+    """预览只统计等待中的重试；在途请求收到真实结果，重开不自动补发两者。"""
+    release = Event()
+    release.set()
+    with _receiver(503, release=release) as (url, received), serve() as client:
+        _login(client, tmp_path)
+        binding = _bind(client, url)
+        channel = binding['channel_id']
+        client.put(_RULES, json=[_rule(binding)]).raise_for_status()
+        client.put('/api/admin/retry-policy', json={'intervals_seconds': [60]}).raise_for_status()
+        trace = _emit(client, binding, 'b')
+        [waiting] = _states(client, trace, {channel: 'temporary'})
+        assert waiting['next_retry_at']
+        release.clear()
+        try:
+            active = _emit(client, binding, 'c')
+            _states(client, active, {channel: 'sending'})
+            deadline = time.monotonic() + 2
+            while len(received) < 2 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert len(received) == 2
+            scope = {'scope': 'event_type', 'key': 'gitea.push'}
+            preview = client.post(_CONTROL + '/preview', json=scope).raise_for_status().json()
+            assert preview['cancel_count'] == 1
+            client.put(_CONTROL, json=scope | {'mode': 'closed', 'confirmation': preview['confirmation']}).raise_for_status()
+            [cancelled] = _states(client, trace, {channel: 'cancelled'})
+            assert cancelled['next_retry_at'] is None and cancelled['attempts'] == waiting['attempts']
+            _states(client, active, {channel: 'sending'})
+            client.put(_CONTROL, json=scope | {'mode': 'open'}).raise_for_status()
+        finally:
+            release.set()
+        [settled] = _states(client, active, {channel: 'temporary'})
+        assert settled['next_retry_at'] is None and settled['attempts'][0]['http_status'] == 503
+        assert len(received) == 2

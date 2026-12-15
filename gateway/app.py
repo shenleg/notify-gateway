@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, channels, config, deliveries, events, logs, notification_controls, people, rules, sources, templates, worker
+from . import auth, channels, config, deliveries, events, logs, notification_controls, people, resend, rules, sources, templates, worker
 from .adapter_sdk import SourceManifest, discover
 from .config_schema import ConfigError
 from .store import Store
@@ -95,6 +95,7 @@ def create_app() -> FastAPI:
         channels.initialize(db, store.read_config())
     admin.include_router(deliveries.admin)
     admin.include_router(notification_controls.admin)
+    admin.include_router(resend.admin)
     admin.include_router(events.admin)
     hooks.include_router(sources.hooks)
     logs.install(app, [f'外置来源 {folder} · {error}' for folder, error in app.state.source_errors.items()])

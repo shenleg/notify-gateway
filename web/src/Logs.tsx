@@ -14,7 +14,7 @@ const actions: Record<string, string> = {
   'rule.enable': '启用推送规则', 'rule.disable': '停用推送规则', 'rule.update': '修改推送规则',
   'rules.update': '保存路由规则',
   'template.create': '新增消息模板', 'template.update': '修改消息模板',
-  'retry.update': '修改重试策略',
+  'retry.update': '修改重试策略', 'delivery.resend': '补发投递任务',
   'notification_control.close': '关闭通知', 'notification_control.pause': '暂停投递',
   'notification_control.open': '开启通知或恢复投递',
   channel_create: '新增渠道', channel_update: '修改渠道', channel_test: '测试发送',
@@ -61,12 +61,19 @@ export function AuditTable() {
     <thead><tr><th>时间</th><th>账号</th><th>操作</th><th>结果</th></tr></thead>
     <tbody>{rows?.map(entry => <tr key={entry.id}>
       <td>{time(entry.time)}</td>
-      <td>{entry.actor}</td><td>{actions[entry.action] || entry.action}
-        {entry.action.startsWith('notification_control.') && entry.details && <>
+      <td>{entry.actor}</td><td>{entry.action === 'delivery.resend'
+        ? <span>{actions[entry.action]}</span> : (actions[entry.action] || entry.action)}
+        {entry.action.startsWith('notification_control.') && entry.details && 'cancelled' in entry.details && <>
           {' · '}{({ global: '全局', source: '事件源', event_type: '事件类型', channel: '渠道', rule: '规则' } as Record<string, string>)[String(entry.details.scope)]}
           {entry.details.key ? ` · ${entry.details.key}` : ''}
           {entry.action === 'notification_control.close' && ` · 取消 ${entry.details.cancelled} 个任务`}
         </>}
+        {entry.action === 'delivery.resend' && entry.details && 'queued' in entry.details && <details>
+          <summary>已排队 {entry.details.queued.length} 项，跳过 {entry.details.skipped.length} 项</summary>
+          {entry.details.scope.trace_id && <div>追踪 ID：<code>{entry.details.scope.trace_id}</code></div>}
+          {entry.details.queued.map(id => <div key={id}>已排队：<code>{id}</code></div>)}
+          {entry.details.skipped.map(item => <div key={item.delivery_id}>已跳过：<code>{item.delivery_id}</code></div>)}
+        </details>}
       </td>
       <td className={entry.success ? 'success' : 'failed'}>{entry.success ? '成功' : '失败'}</td>
     </tr>)}</tbody>
