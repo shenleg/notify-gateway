@@ -21,14 +21,10 @@ const pages = [
   { id: 'rules', label: '通知规则', component: Rules },
   { id: 'templates', label: '消息模板', component: Templates },
   { id: 'events', label: '事件记录', component: Events },
-  { id: 'deliveries', label: '投递记录', component: Deliveries },
+  { id: 'deliveries', label: '投递记录', component: DeliveryRecords },
   { id: 'logs', label: '日志查询', component: Logs },
   { id: 'config', label: '配置管理', component: Config },
 ];
-
-function Deliveries() {
-  return <section><DeliveryRecords /></section>;
-}
 
 const retryPolicyPath = 'admin/retry-policy';
 type RetryPolicy = { intervals_seconds: number[] };

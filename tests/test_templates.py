@@ -232,7 +232,10 @@ def test_editor_and_binding(serve, tmp_path):
         page.get_by_label('预览数据').select_option(trace)
         expect(page.get_by_text('来自 bob', exact=True).first).to_be_visible()
         expect(page.get_by_role('definition').filter(has_text='***')).to_be_visible()
-        assert _records(client)[0]['event_id'] not in page.locator('dl').inner_text()
+        # 列表也已脱敏，不能再用列表返回值代替虚构样本的原始业务标识。
+        assert _records(client)[0]['event_id'] == '***'
+        original_id = 'push:3dfa096b85ef8b4018632e8799c2bb19265be1f3feca1671113b2925f3c92386'
+        assert original_id not in page.locator('dl').inner_text()
         body.fill('通知\n{{ data.missing }}')
         expect(page.get_by_role('alert')).to_contain_text('第 2 行，第 1 列：缺失字段 data.missing')
         expect(page.get_by_text('bob', exact=True).first).to_be_visible()

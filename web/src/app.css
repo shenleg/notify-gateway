@@ -2,6 +2,7 @@
 @import './channels.css';
 @import './people.css';
 @import './sources.css';
+@import './trace.css';
 @import './templates.css';
 .config-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
 .config-bar strong { margin-right: auto; }

@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from .delivery_result import SendResult
-from .resend import blocked_reason
+from .trace import query_records
 from .store import Store
 
 admin = APIRouter()
@@ -51,9 +51,11 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
     db.execute('CREATE INDEX IF NOT EXISTS trace_notifications ON notifications(trace_id)')
     db.execute('''CREATE TABLE IF NOT EXISTS deliveries (
         delivery_id TEXT PRIMARY KEY, notification_id TEXT NOT NULL, channel_id TEXT NOT NULL,
-        address TEXT NOT NULL, message TEXT NOT NULL, subject TEXT, created_at TEXT NOT NULL,
+        address TEXT NOT NULL, message TEXT NOT NULL, subject TEXT, rule_id TEXT, created_at TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'pending')''')
     columns = {row['name'] for row in db.execute('PRAGMA table_info(deliveries)')}
+    if 'rule_id' not in columns:
+        db.execute('ALTER TABLE deliveries ADD COLUMN rule_id TEXT')
     if 'subject' not in columns:
         # 历史通知没有独立主题；不能用当前模板为旧任务补写内容。
         db.execute('ALTER TABLE deliveries ADD COLUMN subject TEXT')
@@ -78,14 +80,14 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
 
 
 def enqueue(db: sqlite3.Connection, trace_id: str, channel_id: str, address: str, message: str,
-            subject: str | None = None) -> None:
-    """在事件结算事务 db 内为 trace_id 固定实例、地址、正文及可选邮件主题；无返回值，写入错误透传。"""
+            subject: str | None = None, *, rule_id: str | None = None) -> None:
+    """在事件结算事务 db 内为 trace_id 固定实例、地址、正文、可选邮件主题和来源规则；无返回值，写入错误透传。"""
     notification_id = uuid4().hex
     db.execute('INSERT INTO notifications(notification_id,trace_id,target) VALUES (?,?,?)',
                (notification_id, trace_id, address))
-    db.execute('''INSERT INTO deliveries(delivery_id,notification_id,channel_id,address,message,subject,created_at)
-                  VALUES (?,?,?,?,?,?,?)''',
-               (uuid4().hex, notification_id, channel_id, address, message, subject, datetime.now(UTC).isoformat()))
+    db.execute('''INSERT INTO deliveries(delivery_id,notification_id,channel_id,address,message,subject,rule_id,created_at)
+                  VALUES (?,?,?,?,?,?,?,?)''',
+               (uuid4().hex, notification_id, channel_id, address, message, subject, rule_id, datetime.now(UTC).isoformat()))
 
 
 def claim(db: sqlite3.Connection) -> tuple[dict | None, float | None]:
@@ -139,23 +141,8 @@ def finish(db: sqlite3.Connection, delivery_id: str, result: SendResult, store: 
 
 @admin.get('/deliveries')
 def _list(request: Request, trace_id: str | None = None):
-    with request.app.state.store.transaction(write=False) as db:
-        query = '''SELECT n.trace_id, n.target, d.* FROM deliveries d
-                   JOIN notifications n ON n.notification_id=d.notification_id'''
-        # 最近记录与事件首屏同为 100 条，按追踪 ID 查看时不能截断这次事件的任务。
-        if trace_id is None:
-            rows = db.execute(query + ' ORDER BY d.rowid DESC LIMIT 100')
-        else:
-            rows = db.execute(query + ' WHERE n.trace_id=? ORDER BY d.rowid', (trace_id,))
-        records = []
-        for row in rows:
-            attempts = db.execute('SELECT * FROM attempts WHERE delivery_id=? ORDER BY id',
-                                  (row['delivery_id'],))
-            record = dict(row)
-            record.pop('retry_after_attempt_id')
-            record['resend_blocked_reason'] = blocked_reason(row['status'], row['next_retry_at'], row['recovery_status'])
-            records.append(record | {'attempts': [dict(item) for item in attempts]})
-        return records
+    return query_records(request.app.state.store, 'deliveries', request.query_params,
+                         limit=None if trace_id is not None else 100)
 
 
 class _RecoveryChoice(BaseModel, extra='forbid'):

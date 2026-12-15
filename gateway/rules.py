@@ -143,6 +143,7 @@ def evaluate(event: dict, config: dict) -> dict:
         outcome, reason = _match(event, rule, push)
         if outcome == 'filtered' and status == 'unmatched':
             status = 'filtered'
+        render_failed = False
         if outcome == 'matched':
             status = 'matched'
             for channel_id in rule.channel_ids:
@@ -155,6 +156,7 @@ def evaluate(event: dict, config: dict) -> dict:
                     message = templates.render_message(event, config, rule.template_id, channel['type'])
                 except templates.TemplateError as exc:
                     # 缺字段只影响当前渠道，不能让整批待处理事件不断回滚。
+                    render_failed = True
                     reason += f'，{channel_id} 模板渲染失败：{exc}'
                     continue
                 # 以渠道真正发出的内容比较，不看模板标识或不适用的主题。
@@ -167,7 +169,7 @@ def evaluate(event: dict, config: dict) -> dict:
                               'message': message.body, 'subject': message.subject})
             if rule.stop:
                 outcome, reason = 'stopped', reason + '，停止后续匹配'
-        results.append({'rule_id': rule.id, 'status': outcome, 'reason': reason})
+        results.append({'rule_id': rule.id, 'status': outcome, 'reason': reason, **({'render_failed': True} if render_failed else {})})
         if outcome == 'stopped':
             break
     summary = '；'.join(f"{r['rule_id']}：{r['reason']}" for r in results)
