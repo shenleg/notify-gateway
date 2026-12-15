@@ -50,7 +50,7 @@ export function Events() {
       {selected === entry.trace_id && <TraceTimeline path={`admin/events/${encodeURIComponent(selected)}/timeline`}
         onClose={() => setSelected('')} />}
       <RecordJson record={entry} keyword={list.keyword} />
-      <details onToggle={event => {
+      <details open={!!expanded[entry.trace_id]} onToggle={event => {
         const open = event.currentTarget.open;
         setExpanded(previous => ({ ...previous, [entry.trace_id]: open }));
       }}>
