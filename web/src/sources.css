@@ -27,3 +27,15 @@
 .resend-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .resend-actions .resend-choice { display: flex; align-items: center; flex: none; }
 .resend-choice input { width: 18px; min-height: 18px; }
+.route-help { margin-block: 12px; }
+.route-help summary { color: #154fa0; cursor: pointer; }
+.route-help pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.route-card, .route-channels { min-width: 0; border: 1px solid #dee5ed; border-radius: 8px; margin: 0; padding: 12px; }
+.route-card { display: grid; gap: 12px; }
+.route-card legend { padding-inline: 6px; font-weight: 600; }
+.route-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 12px; }
+.route-card textarea { width: 100%; min-width: 0; padding: 10px; border: 1px solid #bcc9d7; border-radius: 7px; resize: vertical; font: 14px/1.5 monospace; }
+.route-controls { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+.admin .route-controls label { flex: none; }
+.inbound :is(p, .wide) { grid-column: 1 / -1; }
+.inbound textarea { width: 100%; min-width: 0; border: 1px solid #bcc9d7; padding: 10px; border-radius: 7px; resize: vertical; font: 14px/1.5 monospace; }

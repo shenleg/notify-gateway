@@ -4,7 +4,7 @@ import { api } from './api';
 
 type Delivery = {
   trace_id: string; notification_id: string; delivery_id: string; channel_id: string; address: string;
-  message: string; status: string; created_at: string; next_retry_at: string | null;
+  message: string; subject: string | null; status: string; created_at: string; next_retry_at: string | null;
   resend_blocked_reason: string | null;
   attempts: { id: number; started_at: string; finished_at: string | null; status: string;
     detail: string | null; http_status: number | null }[];
@@ -92,6 +92,7 @@ export function DeliveryRecords({ traceId, revision }: { traceId?: string; revis
         <dt>投递标识</dt><dd>{task.delivery_id}</dd>
         <dt>渠道实例</dt><dd>{task.channel_id}</dd>
         <dt>接收地址</dt><dd>{task.address}</dd>
+        {task.subject && <><dt>消息主题</dt><dd>{task.subject}</dd></>}
         <dt>消息正文</dt><dd className="delivery-message">{task.message}</dd>
         <dt>创建时间</dt><dd>{new Date(task.created_at).toLocaleString('zh-CN')}</dd>
         {task.next_retry_at && <>

@@ -2,6 +2,7 @@
 
 import os
 import sqlite3
+import time
 from contextlib import closing
 from threading import Event
 
@@ -10,7 +11,8 @@ from playwright.sync_api import expect, sync_playwright
 from test_delivery import _DELIVERIES, _MAIN, _RULE, _wait_task
 from test_retry import _send
 from test_channels import CHANNELS, _create as _channel, _receiver
-from test_sources import _ACCOUNT, _PUSH, _push
+from test_sources import _ACCOUNT, _PUSH, _create as _source, _login, _push
+from test_rules import _RULES, _rule
 
 _RESEND = f'{_DELIVERIES}/resend'
 
@@ -169,3 +171,40 @@ def test_resend_does_not_reopen_cancelled_task(serve, tmp_path):
                     'queued': [], 'skipped': [{'delivery_id': task_id, 'reason': 'cancelled'}]}
             assert _wait_task(client, trace, 'cancelled') == cancelled
         assert len(received) == 1
+
+
+
+def test_event_resend_queues_every_failure_without_resending_success(serve, tmp_path):
+    """同一事件的两个失败目标一起补发，已成功的第三个目标只收到首次请求。"""
+    code = 400
+    with (_receiver(lambda: code) as (dev, rejected_dev), _receiver(lambda: code) as (ops, rejected_ops),
+          _receiver() as (ok, received), serve() as client):
+        _login(client, tmp_path)
+        binding = {'source_id': _source(client)}
+        ids = [_channel(client, url) for url in (dev, ops, ok)]
+        client.put(_RULES, json=[_rule(binding | {'channel_id': ids[0]}, channel_ids=ids)]).raise_for_status()
+        trace = _push(client, binding['source_id'], payload=_MAIN).raise_for_status().json()['trace_id']
+        deadline = time.monotonic() + 4  # 等待该事件的三个目标都结算。
+        while time.monotonic() < deadline:
+            tasks = client.get(_DELIVERIES, params={'trace_id': trace}).raise_for_status().json()
+            if len(tasks) == 3 and [task['status'] for task in tasks] == ['permanent', 'permanent', 'success']:
+                break
+            time.sleep(0.03)
+        else:
+            raise AssertionError(f'未等到两个失败项和一个成功项：{tasks}')
+        code = 202
+        assert client.post(_RESEND, json={'trace_id': trace}).raise_for_status().json() == {
+            'queued': [task['delivery_id'] for task in tasks[:2]],
+            'skipped': [{'delivery_id': tasks[2]['delivery_id'], 'reason': 'success'}],
+        }
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline:
+            done = client.get(_DELIVERIES, params={'trace_id': trace}).raise_for_status().json()
+            if all(task['status'] == 'success' for task in done):
+                break
+            time.sleep(0.03)
+        assert done[2] == tasks[2] and len(received) == 1
+        for original, task, requests in zip(tasks[:2], done[:2], (rejected_dev, rejected_ops)):
+            assert task['attempts'][0] == original['attempts'][0]
+            assert [attempt['http_status'] for attempt in task['attempts']] == [400, 202]
+            assert len(requests) == 2 and requests[0][2] == requests[1][2]
