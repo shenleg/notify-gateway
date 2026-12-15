@@ -7,6 +7,9 @@
 .config-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
 .config-bar strong { margin-right: auto; }
 .config-bar a { color: #154fa0; }
+.development-version dd { margin: 0 0 8px; }
+.development-document { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; line-height: 1.65; }
+.log-toolbar [aria-label="发行文档"] { flex-wrap: wrap; }
 .config label, .config textarea { margin-block: 12px; }
 .config p { margin: 8px 0 16px; }
 .config textarea, .config select { border: 1px solid #bcc9d7; border-radius: 7px; min-width: 0; width: 100%; padding: 10px; font: inherit; }

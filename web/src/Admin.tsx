@@ -5,6 +5,7 @@ import { Channels } from './Channels';
 import { Config } from './Config';
 import { DeliveryRecords } from './DeliveryRecords';
 import { Events } from './Events';
+import { Development } from './Development';
 import { Logs, AuditTable } from './Logs';
 import { NotificationControls } from './NotificationControls';
 import { Overview } from './Overview';
@@ -27,6 +28,7 @@ const pages = [
   { id: 'deliveries', label: '投递记录', component: DeliveryRecords },
   { id: 'logs', label: '日志查询', component: Logs },
   { id: 'config', label: '配置管理', component: Config },
+  { id: 'development', label: '开发指南', component: Development },
 ];
 
 const retryPolicyPath = 'admin/retry-policy';

@@ -6,3 +6,15 @@ gateway/**/__pycache__/
 !web/package*.json
 !web/index.html
 !web/src/**
+!docs/adapters/contract.md
+!docs/adapters/release/README.md
+!docs/adapters/release/AGENTS.md
+!docs/adapters/release/templates/*/adapter.py
+!docs/adapters/release/templates/*/manifest.json
+!examples/sources/build/adapter.py
+!examples/sources/build/manifest.json
+!examples/sources/build/contract.json
+!examples/sources/build/sample.json
+!examples/channels/robot/adapter.py
+!examples/channels/robot/manifest.json
+!examples/channels/robot/contract.json
