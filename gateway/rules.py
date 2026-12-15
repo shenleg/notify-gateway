@@ -6,6 +6,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from . import conditions, templates
+from .channels import resolve_address
 from .config_schema import ConfigError
 
 admin = APIRouter(prefix='/rules')
@@ -151,7 +152,7 @@ def evaluate(event: dict, config: dict) -> dict:
                 if not channel or not channel['enabled']:
                     reason += f'，{channel_id} 渠道不存在或未启用'
                     continue
-                address = channel['url']
+                address = resolve_address(channel)
                 try:
                     message = templates.render_message(event, config, rule.template_id, channel['type'])
                 except templates.TemplateError as exc:
@@ -165,7 +166,8 @@ def evaluate(event: dict, config: dict) -> dict:
                     reason += f'，{channel_id} 重复通知已合并'
                     continue
                 seen.add(key)
-                tasks.append({'rule_id': rule.id, 'channel_id': channel_id, 'address': address,
+                tasks.append({'rule_id': rule.id, 'channel_id': channel_id, 'channel_type': channel['type'],
+                              'address': address,
                               'message': message.body, 'subject': message.subject})
             if rule.stop:
                 outcome, reason = 'stopped', reason + '，停止后续匹配'

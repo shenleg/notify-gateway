@@ -66,7 +66,8 @@ def process_pending(store: Store) -> None:
             # 事件结算与整批任务入库不可拆分，否则两者之间强停会漏发或重复建任务。
             for task in plan['tasks']:
                 deliveries.enqueue(db, row['trace_id'], task['channel_id'], task['address'],
-                                   task['message'], subject=task['subject'], rule_id=task['rule_id'])
+                                   task['message'], subject=task['subject'], channel_type=task['channel_type'],
+                                   rule_id=task['rule_id'])
             db.execute('''UPDATE events SET status=?, reason=?, rule_results=?, processed_at=?, outcome=?
                           WHERE trace_id=?''', (plan['status'], plan['reason'],
                        json.dumps(redact(plan['results'], store.sensitive_fields)), processed_at, outcome, row['trace_id']))

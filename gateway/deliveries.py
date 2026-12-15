@@ -51,9 +51,13 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
     db.execute('CREATE INDEX IF NOT EXISTS trace_notifications ON notifications(trace_id)')
     db.execute('''CREATE TABLE IF NOT EXISTS deliveries (
         delivery_id TEXT PRIMARY KEY, notification_id TEXT NOT NULL, channel_id TEXT NOT NULL,
+        channel_type TEXT NOT NULL DEFAULT 'webhook',
         address TEXT NOT NULL, message TEXT NOT NULL, subject TEXT, rule_id TEXT, created_at TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'pending')''')
     columns = {row['name'] for row in db.execute('PRAGMA table_info(deliveries)')}
+    if 'channel_type' not in columns:
+        # 集成基线只会创建正式出站 Webhook 任务，不从可能已变更的实例反推旧任务类型。
+        db.execute("ALTER TABLE deliveries ADD COLUMN channel_type TEXT NOT NULL DEFAULT 'webhook'")
     if 'rule_id' not in columns:
         db.execute('ALTER TABLE deliveries ADD COLUMN rule_id TEXT')
     if 'subject' not in columns:
@@ -80,14 +84,15 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
 
 
 def enqueue(db: sqlite3.Connection, trace_id: str, channel_id: str, address: str, message: str,
-            subject: str | None = None, *, rule_id: str | None = None) -> None:
-    """在事件结算事务 db 内为 trace_id 固定实例、地址、正文、可选邮件主题和来源规则；无返回值，写入错误透传。"""
+            subject: str | None = None, *, channel_type: str, rule_id: str | None = None) -> None:
+    """在事件结算事务 db 内为 trace_id 固定渠道实例、类型、地址、正文、可选主题和来源规则；无返回值，写入错误透传。"""
     notification_id = uuid4().hex
     db.execute('INSERT INTO notifications(notification_id,trace_id,target) VALUES (?,?,?)',
                (notification_id, trace_id, address))
-    db.execute('''INSERT INTO deliveries(delivery_id,notification_id,channel_id,address,message,subject,rule_id,created_at)
-                  VALUES (?,?,?,?,?,?,?,?)''',
-               (uuid4().hex, notification_id, channel_id, address, message, subject, rule_id, datetime.now(UTC).isoformat()))
+    db.execute('''INSERT INTO deliveries(delivery_id,notification_id,channel_id,channel_type,address,message,subject,rule_id,created_at)
+                  VALUES (?,?,?,?,?,?,?,?,?)''',
+               (uuid4().hex, notification_id, channel_id, channel_type, address, message, subject, rule_id,
+                datetime.now(UTC).isoformat()))
 
 
 def claim(db: sqlite3.Connection) -> tuple[dict | None, float | None]:
@@ -106,7 +111,7 @@ def claim(db: sqlite3.Connection) -> tuple[dict | None, float | None]:
             return None, delay
         delivery_id = pending['delivery_id']
     task = db.execute("""UPDATE deliveries SET status='sending', next_retry_at=NULL WHERE delivery_id=?
-                         RETURNING delivery_id, notification_id, channel_id, address, message""",
+                         RETURNING delivery_id, notification_id, channel_id, channel_type, address, message""",
                       (delivery_id,)).fetchone()
     db.execute("INSERT INTO attempts(delivery_id, started_at, status) VALUES (?, ?, 'sending')",
                (delivery_id, now.isoformat()))

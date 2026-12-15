@@ -5,7 +5,7 @@ from threading import Event, Thread
 
 from fastapi import FastAPI
 
-from . import channels, deliveries, events
+from . import channels, deliveries, events, external_channels
 from .store import Store
 
 
@@ -15,7 +15,7 @@ def process_pending(store: Store, wake: Event) -> None:
     wake.set()
 
 
-def _run(store: Store, wake: Event, stop: Event) -> None:
+def _run(store: Store, wake: Event, stop: Event, adapters: external_channels.Registry) -> None:
     while not stop.is_set():
         with store.transaction() as db:
             task, delay = deliveries.claim(db)
@@ -25,7 +25,7 @@ def _run(store: Store, wake: Event, stop: Event) -> None:
             wake.clear()
             continue
         # 网络请求不能持有数据库写锁，否则慢接收端会阻塞新事件的确认。
-        result = channels.send_once(store, **task)
+        result = channels.send_once(store, adapters, **task)
         with store.transaction() as db:
             deliveries.finish(db, task['delivery_id'], result, store)
 
@@ -37,7 +37,7 @@ async def lifespan(app: FastAPI):
     wake = app.state.wake = Event()
     stop = Event()
     events.process_pending(store)
-    thread = Thread(target=_run, args=(store, wake, stop), name='delivery')
+    thread = Thread(target=_run, args=(store, wake, stop, app.state.channel_adapters), name='delivery')
     app.state.processor = thread
     thread.start()
     try:

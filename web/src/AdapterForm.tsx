@@ -20,11 +20,7 @@ export function AdapterForm({ manifest, initial, submit, busy, save }: Props) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    // 清单字段与实例名称分区，允许扩展本身声明 name 等同名设置项。
-    const settings = Object.fromEntries(Object.keys(manifest.settings).flatMap(key => {
-      const value = data.get(`setting.${key}`);
-      return typeof value === 'string' && value !== '' ? [[key, value]] : [];
-    }));
+    const settings = readAdapterSettings(data, manifest);
     setError('');
     setSaved(false);
     try {
@@ -34,16 +30,34 @@ export function AdapterForm({ manifest, initial, submit, busy, save }: Props) {
     } catch (err) { setError((err as Error).message); }
   }}>
     {!initial && <label>实例名称<input name="name" required maxLength={64} /></label>}
+    <AdapterFields manifest={manifest} initial={initial} />
+    <button disabled={busy}>{submit}</button>
+    {error && <span role="alert">{error}</span>}
+    {initial && saved && <span role="status" className="success">设置已保存</span>}
+  </form>;
+}
+
+/** 只从已提交的 data 读取 manifest 声明的非空设置；缺少项留给后端校验。 */
+export function readAdapterSettings(data: FormData, manifest: Manifest): Values {
+    // 清单字段与实例名称分区，允许扩展本身声明 name 等同名设置项。
+    return Object.fromEntries(Object.keys(manifest.settings).flatMap(key => {
+      const value = data.get(`setting.${key}`);
+      return typeof value === 'string' && value !== '' ? [[key, value]] : [];
+    }));
+}
+
+/** 根据 manifest 和 initial 渲染设置字段；编辑时不回填凭据。 */
+export function AdapterFields({ manifest, initial, secretHint = '留空保留原凭据' }: {
+  manifest: Manifest; initial?: Values; secretHint?: string;
+}) {
+  return <>
     {Object.entries(manifest.settings).map(([key, field]) => <label key={key}>
       <span>{field.label}{field.sensitive && <small> · 敏感</small>}{!field.required && <small> · 可选</small>}</span>
       <input type={field.sensitive ? 'password' : 'text'} name={`setting.${key}`}
         required={field.required && !(initial && field.sensitive)}
         autoComplete={field.sensitive ? 'new-password' : 'off'}
         defaultValue={field.sensitive ? '' : initial?.[key]}
-        placeholder={field.sensitive && initial ? '留空保留原凭据' : undefined} />
+        placeholder={field.sensitive && initial ? secretHint : undefined} />
     </label>)}
-    <button disabled={busy}>{submit}</button>
-    {error && <span role="alert">{error}</span>}
-    {initial && saved && <span role="status" className="success">设置已保存</span>}
-  </form>;
+  </>;
 }
