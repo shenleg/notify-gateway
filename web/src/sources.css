@@ -32,3 +32,5 @@
 .route-card textarea { width: 100%; min-width: 0; padding: 10px; border: 1px solid #bcc9d7; border-radius: 7px; resize: vertical; font: 14px/1.5 monospace; }
 .route-controls { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
 .admin .route-controls label { flex: none; }
+.inbound :is(p, .wide) { grid-column: 1 / -1; }
+.inbound textarea { width: 100%; min-width: 0; border: 1px solid #bcc9d7; padding: 10px; border-radius: 7px; resize: vertical; font: 14px/1.5 monospace; }

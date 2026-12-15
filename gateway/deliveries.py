@@ -1,18 +1,50 @@
 """持久化通知、投递任务和投递尝试；任务快照不包含凭据。"""
 
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from typing import Annotated
 from uuid import uuid4
 
 from fastapi import APIRouter, Request
+from pydantic import BaseModel, Field
 
 from .delivery_result import SendResult
+from .store import Store
 
 admin = APIRouter()
+_RETRYABLE = ('temporary', 'unknown', 'connection_error')
 
 
-def initialize(db: sqlite3.Connection) -> None:
-    """在启动事务 db 中建立队列表及查询索引；无返回值，数据库错误透传。"""
+class RetryPolicy(BaseModel, extra='forbid'):
+    """按次配置距上次结束的等待秒数，空列表禁用自动重试；非法值抛出 ValidationError。"""
+
+    # 单次最多等待一天，限制重试次数，避免误填导致长期积压或无限重复请求。
+    intervals_seconds: list[Annotated[int, Field(strict=True, gt=0, le=86400)]] = Field(max_length=32)
+
+
+def retry_policy(config: dict) -> RetryPolicy:
+    """读取有效 config 中的策略，未配置时按首期规格重试五次；非法值抛出 ValidationError。"""
+    return RetryPolicy(**config.get('retry_policy', {'intervals_seconds': [10, 30, 60, 300, 900]}))
+
+
+@admin.get('/retry-policy')
+def _policy(request: Request):
+    return retry_policy(request.app.state.store.read_config())
+
+
+@admin.put('/retry-policy')
+def _save_policy(request: Request, policy: RetryPolicy):
+    store = request.app.state.store
+    with store.transaction() as db:
+        config = store.read_config()
+        config['retry_policy'] = policy.model_dump()
+        store.audit(db, request.state.actor, 'retry.update')
+        store.write_config(config)
+    return policy
+
+
+def initialize(db: sqlite3.Connection, store: Store) -> None:
+    """在启动事务 db 中建立队列表并按 store 策略恢复中断；无返回值，数据库错误透传。"""
     db.execute('''CREATE TABLE IF NOT EXISTS notifications (
         notification_id TEXT PRIMARY KEY, trace_id TEXT NOT NULL, target TEXT NOT NULL)''')
     db.execute('CREATE INDEX IF NOT EXISTS trace_notifications ON notifications(trace_id)')
@@ -20,9 +52,14 @@ def initialize(db: sqlite3.Connection) -> None:
         delivery_id TEXT PRIMARY KEY, notification_id TEXT NOT NULL, channel_id TEXT NOT NULL,
         address TEXT NOT NULL, message TEXT NOT NULL, subject TEXT, created_at TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'pending')''')
-    if 'subject' not in {row['name'] for row in db.execute('PRAGMA table_info(deliveries)')}:
+    columns = {row['name'] for row in db.execute('PRAGMA table_info(deliveries)')}
+    if 'subject' not in columns:
         # 历史通知没有独立主题；不能用当前模板为旧任务补写内容。
         db.execute('ALTER TABLE deliveries ADD COLUMN subject TEXT')
+    # 旧版已结算的异常没有约定重试时间，升级时不能无条件重发。
+    if 'next_retry_at' not in columns:
+        db.execute('ALTER TABLE deliveries ADD COLUMN next_retry_at TEXT')
+    db.execute('CREATE INDEX IF NOT EXISTS due_tasks ON deliveries(next_retry_at) WHERE next_retry_at IS NOT NULL')
     db.execute('CREATE INDEX IF NOT EXISTS notification_tasks ON deliveries(notification_id)')
     db.execute("CREATE INDEX IF NOT EXISTS ready_tasks ON deliveries(status) WHERE status='pending'")
     db.execute('''CREATE TABLE IF NOT EXISTS attempts (
@@ -32,7 +69,7 @@ def initialize(db: sqlite3.Connection) -> None:
     # 单进程启动时已无活跃请求；不能把上次未记下结果的尝试当成未发送或已成功。
     interrupted = db.execute("SELECT delivery_id FROM deliveries WHERE status='sending'").fetchall()
     for row in interrupted:
-        finish(db, row['delivery_id'], SendResult('unknown', '上次发送中断，未能确认结果'))
+        finish(db, row['delivery_id'], SendResult('unknown', '上次发送中断，未能确认结果'), store)
 
 
 def enqueue(db: sqlite3.Connection, trace_id: str, channel_id: str, address: str, message: str,
@@ -46,24 +83,47 @@ def enqueue(db: sqlite3.Connection, trace_id: str, channel_id: str, address: str
                (uuid4().hex, notification_id, channel_id, address, message, subject, datetime.now(UTC).isoformat()))
 
 
-def claim(db: sqlite3.Connection) -> dict | None:
-    """在写事务 db 内领取最早待发任务并登记尝试，返回单次发送参数或空；存储错误透传。"""
-    task = db.execute("""SELECT delivery_id, notification_id, channel_id, address, message
-                         FROM deliveries WHERE status='pending' ORDER BY rowid LIMIT 1""").fetchone()
-    if not task:
-        return None
-    db.execute("UPDATE deliveries SET status='sending' WHERE delivery_id=?", (task['delivery_id'],))
+def claim(db: sqlite3.Connection) -> tuple[dict | None, float | None]:
+    """在 db 写事务内登记一次尝试，返回发送参数或空闲等待秒数（空表示无期限）；存储错误透传。"""
+    now = datetime.now(UTC)
+    retry = db.execute("""SELECT delivery_id, next_retry_at FROM deliveries
+                          WHERE next_retry_at IS NOT NULL AND status IN (?,?,?)
+                          ORDER BY next_retry_at LIMIT 1""", _RETRYABLE).fetchone()
+    delay = (datetime.fromisoformat(retry['next_retry_at']) - now).total_seconds() if retry else None
+    # 分开查最近的重试和首发，避免扫描历史任务；到期重试不能被持续入队的新消息饿死。
+    if delay is not None and delay <= 0:
+        delivery_id = retry['delivery_id']
+    else:
+        pending = db.execute("SELECT delivery_id FROM deliveries WHERE status='pending' ORDER BY rowid LIMIT 1").fetchone()
+        if not pending:
+            return None, delay
+        delivery_id = pending['delivery_id']
+    task = db.execute("""UPDATE deliveries SET status='sending', next_retry_at=NULL WHERE delivery_id=?
+                         RETURNING delivery_id, notification_id, channel_id, address, message""",
+                      (delivery_id,)).fetchone()
     db.execute("INSERT INTO attempts(delivery_id, started_at, status) VALUES (?, ?, 'sending')",
-               (task['delivery_id'], datetime.now(UTC).isoformat()))
-    return dict(task)
+               (delivery_id, now.isoformat()))
+    return dict(task), None
 
 
-def finish(db: sqlite3.Connection, delivery_id: str, result: SendResult) -> None:
-    """将 delivery_id 的本次结果 result 与任务状态在 db 一起提交；无返回值，存储错误透传。"""
+def finish(db: sqlite3.Connection, delivery_id: str, result: SendResult, store: Store) -> None:
+    """在 db 结算 delivery_id 的结果 result，按 store 有效策略安排下一次尝试；存储错误透传。"""
+    now = datetime.now(UTC)
     db.execute('''UPDATE attempts SET finished_at=?, status=?, detail=?, http_status=?
                   WHERE delivery_id=? AND status='sending' ''',
-               (datetime.now(UTC).isoformat(), result.status, result.detail, result.http_status, delivery_id))
-    db.execute('UPDATE deliveries SET status=? WHERE delivery_id=?', (result.status, delivery_id))
+               (now.isoformat(), result.status, result.detail, result.http_status, delivery_id))
+    due = None
+    status = result.status
+    if status in _RETRYABLE:
+        intervals = retry_policy(store.read_config()).intervals_seconds
+        count = db.execute('SELECT COUNT(*) FROM attempts WHERE delivery_id=?', (delivery_id,)).fetchone()[0]
+        if count <= len(intervals):
+            due = (now + timedelta(seconds=intervals[count - 1])).isoformat()
+        else:
+            # 耗尽只终结调度，不能把最后一次未知改写为明确拒绝。
+            status = 'failed'
+    db.execute('UPDATE deliveries SET status=?, next_retry_at=? WHERE delivery_id=?',
+               (status, due, delivery_id))
 
 
 @admin.get('/deliveries')

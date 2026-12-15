@@ -22,10 +22,58 @@ const pages = [
   { id: 'config', label: '配置管理', component: Config },
 ];
 
+const retryPolicyPath = 'admin/retry-policy';
+type RetryPolicy = { intervals_seconds: number[] };
+
+function RetrySettings({ onSave }: { onSave: () => void }) {
+  const [saved, setSaved] = useState<string>();
+  const [intervals, setIntervals] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  function apply(policy: RetryPolicy) {
+    const value = policy.intervals_seconds.join(', ');
+    setSaved(value);
+    setIntervals(value);
+  }
+
+  useEffect(() => {
+    api<RetryPolicy>(retryPolicyPath).then(apply).catch(err => setError(err.message));
+  }, []);
+
+  return <section>
+    <form onSubmit={async event => {
+      event.preventDefault();
+      const parts = intervals.trim() ? intervals.split(/[,，]/).map(value => value.trim()) : [];
+      const seconds = parts.map(Number);
+      // 与 YAML 和管理接口使用相同的上限，避免无效输入落成空策略或长期积压。
+      if (parts.length > 32 || parts.some((value, index) =>
+        !/^\d+$/.test(value) || seconds[index] < 1 || seconds[index] > 86400)) {
+        setError('最多填写 32 个间隔，每个为 1–86400 秒的整数，用逗号分隔。');
+        return;
+      }
+      setError('');
+      setBusy(true);
+      try {
+        apply(await api<RetryPolicy>(retryPolicyPath, 'PUT', { intervals_seconds: seconds }));
+        onSave();
+      } catch (err) { setError((err as Error).message); }
+      finally { setBusy(false); }
+    }}>
+      <label>重试间隔（秒）<input value={intervals} disabled={busy || saved === undefined}
+        aria-describedby="retry-intervals-hint" onChange={event => setIntervals(event.target.value)} /></label>
+      <button disabled={busy || saved === undefined || intervals === saved}>保存重试策略</button>
+    </form>
+    <small id="retry-intervals-hint">按重试顺序用逗号分隔，留空停用后续调度。已安排的重试时间不变。</small>
+    {error && <div role="alert">{error}</div>}
+  </section>;
+}
+
 function Settings({ saved, onSave }: { saved: string; onSave: (name: string) => void }) {
   const [name, setName] = useState(saved);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [auditRevision, setAuditRevision] = useState(0);
   return <>
     <section>
       <form onSubmit={async event => {
@@ -45,9 +93,10 @@ function Settings({ saved, onSave }: { saved: string; onSave: (name: string) => 
       </form>
       {error && <p role="alert">{error}</p>}
     </section>
+    <RetrySettings onSave={() => setAuditRevision(current => current + 1)} />
     <section>
       <h2>操作记录</h2>
-      <AuditTable key={saved} />
+      <AuditTable key={`${saved}:${auditRevision}`} />
     </section>
   </>;
 }
