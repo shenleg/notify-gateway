@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from . import webhook
@@ -63,6 +63,8 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
     if 'body' not in columns:
         db.execute('ALTER TABLE deliveries ADD COLUMN body BLOB')
         db.execute('ALTER TABLE deliveries ADD COLUMN body_format TEXT')
+    if 'recovery_status' not in columns:
+        db.execute('ALTER TABLE deliveries ADD COLUMN recovery_status TEXT')
     db.execute('CREATE INDEX IF NOT EXISTS due_tasks ON deliveries(next_retry_at) WHERE next_retry_at IS NOT NULL')
     db.execute('CREATE INDEX IF NOT EXISTS notification_tasks ON deliveries(notification_id)')
     db.execute("CREATE INDEX IF NOT EXISTS ready_tasks ON deliveries(status) WHERE status='pending'")
@@ -131,13 +133,16 @@ def finish(db: sqlite3.Connection, delivery_id: str, result: SendResult, store: 
     due = None
     status = result.status
     if status in _RETRYABLE:
-        intervals = retry_policy(store.read_config()).intervals_seconds
-        count = db.execute('SELECT COUNT(*) FROM attempts WHERE delivery_id=?', (delivery_id,)).fetchone()[0]
-        if count <= len(intervals):
-            due = (now + timedelta(seconds=intervals[count - 1])).isoformat()
-        else:
-            # 耗尽只终结调度，不能把最后一次未知改写为明确拒绝。
-            status = 'failed'
+        # 恢复确认只授权一次请求，即使请求中断也不能用普通重启策略再次发出。
+        recovered = db.execute('SELECT recovery_status FROM deliveries WHERE delivery_id=?', (delivery_id,)).fetchone()
+        if recovered['recovery_status'] is None:
+            intervals = retry_policy(store.read_config()).intervals_seconds
+            count = db.execute('SELECT COUNT(*) FROM attempts WHERE delivery_id=?', (delivery_id,)).fetchone()[0]
+            if count <= len(intervals):
+                due = (now + timedelta(seconds=intervals[count - 1])).isoformat()
+            else:
+                # 耗尽只终结调度，不能把最后一次未知改写为明确拒绝。
+                status = 'failed'
     db.execute('UPDATE deliveries SET status=?, next_retry_at=? WHERE delivery_id=?',
                (status, due, delivery_id))
 
@@ -146,7 +151,7 @@ def finish(db: sqlite3.Connection, delivery_id: str, result: SendResult, store: 
 def _list(request: Request, trace_id: str | None = None):
     with request.app.state.store.transaction(write=False) as db:
         query = '''SELECT n.trace_id, n.target, d.delivery_id, d.notification_id, d.channel_id,
-                          d.address, d.message, d.subject, d.created_at, d.status, d.next_retry_at
+                          d.address, d.message, d.subject, d.created_at, d.status, d.next_retry_at, d.recovery_status
                    FROM deliveries d JOIN notifications n ON n.notification_id=d.notification_id'''
         # 最近记录与事件首屏同为 100 条，按追踪 ID 查看时不能截断这次事件的任务。
         if trace_id is None:
@@ -159,3 +164,22 @@ def _list(request: Request, trace_id: str | None = None):
                                   (row['delivery_id'],))
             records.append(dict(row) | {'attempts': [dict(item) for item in attempts]})
         return records
+
+
+class _RecoveryChoice(BaseModel, extra='forbid'):
+    confirm: bool = Field(strict=True)
+
+
+@admin.post('/deliveries/{delivery_id}/recovery-retry', status_code=202)
+def _recovery_retry(request: Request, delivery_id: str, choice: _RecoveryChoice):
+    if not choice.confirm:
+        raise HTTPException(422, '请核对接收端记录并明确确认再次尝试')
+    with request.app.state.store.transaction() as db:
+        # 按投递标识原子领取确认，避免重复点击或并发请求多次入队。
+        selected = db.execute("""UPDATE deliveries SET status='pending'
+                                 WHERE delivery_id=? AND status='recovery_hold'""", (delivery_id,))
+        if not selected.rowcount:
+            raise HTTPException(409, '只能再次尝试恢复后待核对的投递任务')
+        Store.audit(db, request.state.actor, 'restore.retry')
+    request.app.state.wake.set()
+    return {'delivery_id': delivery_id}

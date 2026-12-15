@@ -16,15 +16,15 @@ import pytest
 def serve(tmp_path: Path):
     """返回可重复启动的网关上下文，复用 tmp_path；启动失败直接暴露进程错误。"""
     @contextmanager
-    def start(*, crash=False):
-        """启动网关并提供客户端，crash 在退出时强制中断进程；启动失败抛出 RuntimeError。"""
+    def start(*, crash=False, home=tmp_path):
+        """从隔离目录 home 启动网关并提供客户端，crash 控制强停；启动失败抛出 RuntimeError。"""
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
             proc = subprocess.Popen(
                 [sys.executable, '-m', 'uvicorn', 'gateway.app:create_app', '--factory',
                  '--fd', str(sock.fileno()), '--no-access-log'],
-                pass_fds=(sock.fileno(),), env={**os.environ, 'GATEWAY_HOME': str(tmp_path)},
+                pass_fds=(sock.fileno(),), env={**os.environ, 'GATEWAY_HOME': str(home)},
             )
         try:
             with httpx.Client(base_url=f'http://127.0.0.1:{port}', trust_env=False) as client:
