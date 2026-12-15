@@ -2,11 +2,14 @@
 
 import json
 from collections.abc import Mapping
+from functools import partial
+from itertools import islice
 
 from fastapi import APIRouter, HTTPException, Request
 
 from .logs import for_trace, redact
 from .notification_controls import delivery_mode
+from .record_query import DEFAULT_PAGE_SIZE, export_response, list_response, matches_keyword, time_filters
 from .resend import blocked_reason
 from .store import Store
 
@@ -19,7 +22,12 @@ _EVENT_FIELDS = {'trace_id': 'e.trace_id', 'source_type': 'e.source_type', 'sour
                  'event_status': 'e.status', 'event_outcome': 'COALESCE(e.outcome, e.status)',
                  **{key: f"json_extract(e.envelope, '$.{key}')" for key in ('type', 'repository', 'actor')}}
 _TASK_FIELDS = {'channel_id': 'd.channel_id', 'target': 'n.target', 'delivery_status': 'd.status'}
-_RECENT = 100  # 保留既有列表的首屏上限。
+_EVENT_COLUMNS = ('trace_id', 'received_at', 'source_type', 'source_id', 'event_id', 'type', 'occurred_at',
+                  'repository', 'actor', 'branch', 'status', 'outcome', 'reason', 'processed_at', 'duplicates',
+                  'duplicate_at', 'rule_results', 'data')
+_DELIVERY_COLUMNS = ('delivery_id', 'trace_id', 'notification_id', 'rule_id', 'channel_id', 'channel_type',
+                     'source_id', 'event_type', 'target', 'address', 'subject', 'message', 'status', 'created_at', 'next_retry_at',
+                     'attempts', 'control_mode', 'cancellation_reason', 'recovery_status', 'resend_blocked_reason')
 
 
 def _event(row):
@@ -62,10 +70,10 @@ def _where(fields, filters, sensitive_fields):
 
 
 def query_records(store: Store, kind: str, filters: Mapping[str, str], *,
-                  limit: int | None = _RECENT, offset: int = 0) -> list[dict]:
+                  limit: int | None = DEFAULT_PAGE_SIZE, offset: int = 0) -> list[dict]:
     """用 filters 精确组合筛选 store 中的 events 或 deliveries，返回脱敏记录。
 
-    筛选先于分页；offset 跳过已读取的记录，limit=None 读取完整结果供导出。
+    支持时间区间及仅匹配脱敏结果的关键词。筛选先于分页；offset 跳过已读取的记录，limit=None 读取完整结果供导出。
     未知类别抛出 ValueError，存储失败透传。
     """
     with store.transaction(write=False) as db:
@@ -83,29 +91,56 @@ def query_records(store: Store, kind: str, filters: Mapping[str, str], *,
                 event_where.append(rule_match)
                 event_params.append(filters['rule_id'])
         if kind == 'events':
+            time_column = 'e.received_at'
             query = f'SELECT {_EVENT} FROM events e'
-            if task_where:
-                # 所有投递条件必须匹配同一任务；没有投递条件时保留无任务事件。
-                event_where.append('EXISTS (' + _TASK + ' WHERE n.trace_id=e.trace_id AND '
-                                   + ' AND '.join(task_where) + ')')
             order = 'e.rowid DESC'
         elif kind == 'deliveries':
+            time_column = 'd.created_at'
             query = _TASK + ' JOIN events e ON e.trace_id=n.trace_id'
-            event_where.extend(task_where)
             order = 'd.rowid' if 'trace_id' in filters else 'd.rowid DESC'
         else:
             raise ValueError('不支持的业务记录类别')
+        clauses, values = time_filters(time_column, filters)
+        event_where.extend(clauses)
+        event_params.extend(values)
+        if kind == 'deliveries':
+            event_where.extend(task_where)
+        elif task_where:
+            # 所有投递条件必须匹配同一任务；无投递条件时保留无任务事件。
+            event_where.append('EXISTS (' + _TASK + ' WHERE n.trace_id=e.trace_id AND '
+                               + ' AND '.join(task_where) + ')')
         if event_where:
             query += ' WHERE ' + ' AND '.join(event_where)
-        rows = db.execute(query + f' ORDER BY {order} LIMIT ? OFFSET ?',
-                          (*event_params, *task_params, -1 if limit is None else limit, offset))
-        records = [_event(row) for row in rows] if kind == 'events' else _tasks(db, rows)
-        return redact(records, store.sensitive_fields)
+        query += f' ORDER BY {order}'
+        params = [*event_params, *task_params]
+        keyword = filters.get('q', '').strip().casefold()
+        if not keyword:
+            query += ' LIMIT ? OFFSET ?'
+            params.extend((-1 if limit is None else limit, offset))
+        rows = db.execute(query, params)
+        records = (_event(row) if kind == 'events' else _tasks(db, (row,))[0] for row in rows)
+        safe = (redact(record, store.sensitive_fields) for record in records)
+        if keyword:
+            # 先脱敏再搜索，分页和导出不能成为探测隐藏字段的旁路。
+            matched = (row for row in safe if matches_keyword(row, keyword))
+            return list(islice(matched, offset, None if limit is None else offset + limit))
+        return list(safe)
 
 
 @admin.get('/events')
 def _events(request: Request):
-    return query_records(request.app.state.store, 'events', request.query_params)
+    return list_response(request, partial(query_records, request.app.state.store, 'events'))
+
+
+@admin.get('/events/export')
+def _export_events(request: Request):
+    return export_response(request, 'events', partial(query_records, request.app.state.store, 'events'), _EVENT_COLUMNS)
+
+
+@admin.get('/deliveries/export')
+def _export_deliveries(request: Request):
+    return export_response(request, 'deliveries', partial(query_records, request.app.state.store, 'deliveries'),
+                           _DELIVERY_COLUMNS)
 
 
 @admin.get('/deliveries/{delivery_id}/timeline')

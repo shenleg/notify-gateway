@@ -1,5 +1,8 @@
 """通过真实上报、受控接收端和管理后台验证事件追踪。"""
 
+import csv
+import io
+import json
 import os
 import time
 
@@ -100,4 +103,105 @@ def test_timeline_from_both_admin_pages(serve, tmp_path):
             expect(section.get_by_text('"secret": "***"', exact=False)).to_be_visible()
             assert 'fictional-raw-secret' not in page.content()
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        browser.close()
+
+
+def test_filtered_event_export_ignores_pagination_and_protects_csv_cells(serve, tmp_path):
+    """从真实上报验证关键词先于分页、导出包含全部命中并脱敏。"""
+    with serve() as client:
+        _login(client, tmp_path)
+        source = _create(client)
+        client.put('/api/admin/logs/settings', json={'sensitive_fields': ['actor', 'login']}).raise_for_status()
+        traces = []
+        for index, repository in enumerate(('=案例-Alpha', '+案例-Beta', '其他仓库'), 1):
+            payload = _MAIN | {'repository': {'id': index, 'full_name': repository}, 'after': str(index) * 40}
+            traces.append(_push(client, source, payload=payload).raise_for_status().json()['trace_id'])
+        params = {'q': '案例', 'source_id': source, 'from': '2000-01-01T00:00:00Z',
+                  'to': '2100-01-01T00:00:00Z', 'page': 1, 'page_size': 1}
+        first = client.get(_EVENTS, params=params).raise_for_status().json()
+        assert first['has_more'] and [r['trace_id'] for r in first['items']] == [traces[1]]
+        second = client.get(_EVENTS, params=params | {'page': 2}).raise_for_status().json()
+        assert not second['has_more'] and [r['trace_id'] for r in second['items']] == [traces[0]]
+        exported = client.get(f'{_EVENTS}/export', params=params | {'format': 'json'}).raise_for_status()
+        assert [r['trace_id'] for r in exported.json()] == traces[1::-1]
+        assert all(r['actor'] == '***' for r in exported.json())
+        assert 'alice' not in exported.text
+        assert not client.get(_EVENTS, params=params | {'q': 'alice'}).json()['items']
+        assert not client.get(_EVENTS, params=params | {'from': '2099-12-31T00:00:00Z'}).json()['items']
+        assert client.get(_EVENTS, params=params | {'from': 'not-a-time'}).status_code == 422
+        response = client.get(f'{_EVENTS}/export', params=params | {'format': 'csv'}).raise_for_status()
+        assert 'attachment' in response.headers['content-disposition']
+        rows = list(csv.DictReader(io.StringIO(response.text.lstrip('\ufeff'))))
+        assert [r['repository'] for r in rows] == ["'+案例-Beta", "'=案例-Alpha"]
+        assert 'alice' not in response.text
+
+
+def test_delivery_export_keeps_combined_filters_and_redacts_historical_message(serve, tmp_path):
+    """投递导出保留处理结果与投递状态，并遮盖旧任务的自定义敏感字段。"""
+    with _receiver(400) as (url, received), serve() as client:
+        _login(client, tmp_path)
+        form = _bind(client, url)
+        client.put(_RULE, json=form).raise_for_status()
+        traces = []
+        for suffix in ('b', 'c'):
+            trace = _push(client, form['source_id'], payload=_MAIN | {'after': suffix * 40}).json()['trace_id']
+            _wait_task(client, trace, 'permanent')
+            traces.append(trace)
+        assert len(received) == 2
+        client.put('/api/admin/logs/settings', json={'sensitive_fields': ['message']}).raise_for_status()
+        filters = {'event_outcome': 'matched', 'delivery_status': 'permanent', 'channel_id': form['channel_id'],
+                   'from': '2000-01-01T00:00:00Z', 'q': url, 'page': 1, 'page_size': 1}
+        page = client.get(_DELIVERIES, params=filters).raise_for_status().json()
+        assert page['has_more'] and [row['trace_id'] for row in page['items']] == [traces[1]]
+        for format_ in ('json', 'csv'):
+            response = client.get(f'{_DELIVERIES}/export', params=filters | {'format': format_}).raise_for_status()
+            rows = response.json() if format_ == 'json' else list(csv.DictReader(io.StringIO(response.text.lstrip('\ufeff'))))
+            assert [row['trace_id'] for row in rows] == traces[::-1]
+            assert all(row['message'] == '***' for row in rows)
+            assert '修复启动' not in response.text and 'example-channel' not in response.text
+        assert not client.get(_DELIVERIES, params=filters | {'event_outcome': 'unmatched'}).json()['items']
+        combined = (filters | {'q': 'lab/game'})
+        exported = client.get(f'{_EVENTS}/export', params=combined).raise_for_status().json()
+        assert [row['trace_id'] for row in exported] == traces[::-1]
+
+
+def test_browser_filters_copies_and_downloads_events(serve, tmp_path):
+    """从后台筛选和高亮事件，复制折叠详情并下载脱敏结果。"""
+    with serve() as client, sync_playwright() as playwright:
+        _login(client, tmp_path)
+        source = _create(client)
+        client.put('/api/admin/logs/settings', json={'sensitive_fields': ['login', 'actor']}).raise_for_status()
+        for index, repository in enumerate(('lab/Needle', 'lab/Other'), 1):
+            payload = _MAIN | {'repository': {'id': index, 'full_name': repository}, 'after': str(index) * 40}
+            _push(client, source, payload=payload).raise_for_status()
+        browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
+        page = browser.new_page(permissions=['clipboard-read', 'clipboard-write'])
+        page.goto(str(client.base_url))
+        page.get_by_label('管理员账号').fill(_ACCOUNT['username'])
+        page.get_by_label('密码', exact=True).fill(_ACCOUNT['password'])
+        page.get_by_role('button', name='登录', exact=True).click()
+        page.get_by_role('link', name='事件记录', exact=True).click()
+        page.get_by_role('button', name='暂停自动刷新').click()
+        page.get_by_role('button', name='最近 1 小时').click()
+        page.get_by_label('关键词', exact=True).fill('needle')
+        page.get_by_role('button', name='筛选', exact=True).click()
+        expect(page.get_by_role('heading', name='lab/Needle').locator('mark')).to_have_text('Needle')
+        expect(page.get_by_role('heading', name='lab/Other')).to_have_count(0)
+        page.get_by_text('记录 JSON', exact=True).click()
+        expect(page.get_by_text('"actor": "***"', exact=False)).to_be_visible()
+        page.get_by_role('button', name='复制 JSON', exact=True).click()
+        expect(page.get_by_text('已复制', exact=True)).to_be_visible()
+        assert json.loads(page.evaluate('navigator.clipboard.readText()'))['repository'] == 'lab/Needle'
+        assert 'alice' not in page.evaluate('navigator.clipboard.readText()')
+        assert 'alice' not in page.content()
+        with page.expect_download() as download:
+            page.get_by_role('link', name='导出 JSON').click()
+        records = json.loads(download.value.path().read_text())
+        assert [row['repository'] for row in records] == ['lab/Needle']
+        assert 'alice' not in download.value.path().read_text()
+        with page.expect_download() as csv_download:
+            page.get_by_role('link', name='导出 CSV').click()
+        csv_text = csv_download.value.path().read_text(encoding='utf-8-sig')
+        assert [row['repository'] for row in csv.DictReader(io.StringIO(csv_text))] == ['lab/Needle']
+        assert 'alice' not in csv_text
         browser.close()

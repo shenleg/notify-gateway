@@ -1,11 +1,14 @@
 """管理可查询的运行日志；管理操作仍与业务变更一起提交至 Store.audit。"""
 
 import asyncio
+import json
 import sqlite3
 import sys
 from collections.abc import Iterable
 from contextlib import closing
 from datetime import UTC, datetime
+from functools import partial
+from itertools import islice
 from pathlib import Path
 from time import perf_counter
 
@@ -13,9 +16,17 @@ from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from .record_query import export_response, list_response, matches_keyword, time_filters
 
-admin = APIRouter(prefix='/logs')
-_RECENT = 100  # 与操作记录的首屏一致，实时刷新不加载全部历史。
+
+admin = APIRouter()
+_COLUMNS = {
+    'system': ('id', 'time', 'level', 'message', 'trace_id'),
+    'audit': ('id', 'time', 'actor', 'action', 'success', 'details'),
+    'access': ('id', 'time', 'method', 'path', 'status', 'duration_ms', 'trace_id'),
+}
+_EXACT = {'system': ('level', 'trace_id'), 'audit': ('actor', 'action', 'success'),
+          'access': ('method', 'status', 'trace_id')}
 _AUTH_FIELDS = ('authorization', 'cookie', 'password', 'passwd', 'secret', 'token', 'signature',
                 'apikey', 'privatekey', 'accesskey', 'credential', 'session', '密码', '密钥', '凭据')
 
@@ -59,12 +70,12 @@ def validate_config(value: list[str]) -> None:
         raise ValueError('请填写有效的字段名')
 
 
-@admin.get('/settings')
+@admin.get('/logs/settings')
 def _settings(request: Request):
     return {'sensitive_fields': request.app.state.sensitive_fields}
 
 
-@admin.put('/settings')
+@admin.put('/logs/settings')
 def _save_settings(request: Request, settings: _Settings):
     fields = list(dict.fromkeys(settings.sensitive_fields))
     store = request.app.state.store
@@ -118,7 +129,8 @@ def install(app: FastAPI, startup_errors: Iterable[str] = ()) -> None:
         # ASGI 已解码路径，误编码的查询串和片段可能仍含认证材料。
         path = request.scope['path'].partition('?')[0].partition('#')[0]
         if not (request.method == 'GET' and response.status_code == 200 and
-                (path.startswith('/api/admin/logs/') or path == '/api/admin/audit')):
+                (path.startswith('/api/admin/logs/') or path == '/api/admin/audit' or
+                 (path in ('/api/admin/events', '/api/admin/deliveries') and 'page' in request.query_params))):
             elapsed = (perf_counter() - start) * 1000
             diagnostic = {'method': request.method, 'path': path}
             if error:
@@ -172,12 +184,6 @@ def report_retention_error(home: Path) -> None:
         print(message, file=sys.stderr)
 
 
-@admin.get('/access')
-def _access(request: Request):
-    with closing(_connect(request.app.state.store.home)) as db:
-        return [dict(row) for row in db.execute('SELECT * FROM access ORDER BY id DESC LIMIT ?', (_RECENT,))]
-
-
 def _connect(home: Path) -> sqlite3.Connection:
     # 运行日志不与事件接入、审计和凭据库竞争写锁。
     db = sqlite3.connect(home / 'logs/runtime.sqlite3')
@@ -185,11 +191,78 @@ def _connect(home: Path) -> sqlite3.Connection:
     return db
 
 
-@admin.get('/system')
+def _query_logs(store, kind, filters, *, limit, offset):
+    connection = store.transaction(write=False) if kind == 'audit' else closing(_connect(store.home))
+    with connection as db:
+        clauses, params = time_filters('time', filters)
+        for key in _EXACT[kind]:
+            if key in filters:
+                masked = redact({key: None}, store.sensitive_fields)[key] == '***'
+                clauses.append(("'***'" if masked else key) + '=?')
+                params.append(filters[key])
+        sql = f'SELECT * FROM {kind}'
+        if clauses:
+            sql += ' WHERE ' + ' AND '.join(clauses)
+        sql += ' ORDER BY id DESC'
+        keyword = filters.get('q', '').strip().casefold()
+        if not keyword:
+            sql += ' LIMIT ? OFFSET ?'
+            params.extend((-1 if limit is None else limit, offset))
+
+        def safe_rows():
+            for row in db.execute(sql, params):
+                entry = dict(row)
+                if kind == 'audit':
+                    entry['success'] = bool(entry['success'])
+                    if details := entry.pop('details'):
+                        entry['details'] = json.loads(details)
+                entry = redact(entry, store.sensitive_fields)
+                if not keyword or matches_keyword(entry, keyword):
+                    yield entry
+
+        start = offset if keyword else 0
+        return list(islice(safe_rows(), start, None if limit is None else start + limit))
+
+
+def _log_list(request, kind):
+    result = list_response(request, partial(_query_logs, request.app.state.store, kind))
+    # 兼容旧的系统日志调用：最新一组按从旧到新顺序返回。
+    return result[::-1] if kind == 'system' and isinstance(result, list) else result
+
+
+def _log_export(request, kind):
+    query = partial(_query_logs, request.app.state.store, kind)
+    return export_response(request, kind, query, _COLUMNS[kind])
+
+
+@admin.get('/logs/access')
+def _access(request: Request):
+    return _log_list(request, 'access')
+
+
+@admin.get('/logs/access/export')
+def _export_access(request: Request):
+    return _log_export(request, 'access')
+
+
+@admin.get('/logs/system')
 def _system(request: Request):
-    with closing(_connect(request.app.state.store.home)) as db:
-        recent = db.execute('SELECT * FROM system ORDER BY id DESC LIMIT ?', (_RECENT,))
-        return [dict(row) for row in recent][::-1]
+    return _log_list(request, 'system')
+
+
+@admin.get('/logs/system/export')
+def _export_system(request: Request):
+    return _log_export(request, 'system')
+
+
+@admin.get('/audit')
+def _audit(request: Request):
+    return _log_list(request, 'audit')
+
+
+@admin.get('/audit/export')
+def _export_audit(request: Request):
+    return _log_export(request, 'audit')
 
 
 def for_trace(home: Path, trace_id: str) -> list[dict]:
