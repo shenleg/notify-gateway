@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
 
 type Instance = { id: string; name: string; type: string; enabled: boolean; url?: string };
-type PushRule = { enabled: boolean; source_id: string; repository: string; branch: string; channel_id: string };
+type Template = { id: string; name: string };
+type PushRule = { template_id?: string; enabled: boolean; source_id: string; repository: string; branch: string; channel_id: string };
 type Route = {
   id: string; enabled: boolean; source_id: string; event_type: string;
   conditions: unknown; channel_ids: string[]; template_id: string; stop: boolean;
@@ -14,7 +15,9 @@ const emptyRoute: Route = {
   id: '', enabled: false, source_id: '', event_type: '', conditions: [], channel_ids: [], template_id: '', stop: false,
 };
 
-function OrderedRules({ sources, channels, initial }: { sources: Instance[]; channels: Instance[]; initial: Route[] }) {
+function OrderedRules({ sources, channels, templates, initial }: {
+  sources: Instance[]; channels: Instance[]; templates: Template[]; initial: Route[];
+}) {
   const sequence = useRef(initial.length);
   const [routes, setRoutes] = useState<Draft[]>(() => initial.map((route, key) => ({
     ...route, key, conditions: JSON.stringify(route.conditions, null, 2),
@@ -71,8 +74,8 @@ function OrderedRules({ sources, channels, initial }: { sources: Instance[]; cha
             <label>事件类型<input required value={route.event_type} placeholder="gitea.push" onChange={e => change({ event_type: e.target.value })} /></label>
             <label>消息模板<select value={route.template_id} onChange={e => change({ template_id: e.target.value })}>
               <option value="">按事件类型选用默认模板</option>
-              <option value="gitea-push">推送正文</option>
-              <option value="event-summary">事件摘要</option>
+              {templates.filter(t => t.id !== 'gitea-push' || route.event_type === 'gitea.push')
+                .map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select></label>
           </div>
           <label>组合条件（JSON）<textarea rows={4} spellCheck={false} value={route.conditions}
@@ -116,15 +119,17 @@ export function Rules() {
   const [sources, setSources] = useState<Instance[]>([]);
   const [channels, setChannels] = useState<Instance[]>([]);
   const [routes, setRoutes] = useState<Route[]>();
+  const [templates, setTemplates] = useState<Template[]>([]);
   const [rule, setRule] = useState<PushRule>();
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
-    Promise.all([api<Instance[]>('admin/sources'), api<Instance[]>('admin/channels'),
-      api<PushRule>('admin/rules/push'), api<Route[]>(routePath)]).then(([sources, channels, rule, routes]) => {
+    Promise.all([api<Instance[]>('admin/sources'), api<Instance[]>('admin/channels'), api<PushRule>('admin/rules/push'),
+      api<Route[]>(routePath), api<Template[]>('admin/templates')]).then(([sources, channels, rule, routes, templates]) => {
       setSources(sources);
       setChannels(channels);
+      setTemplates(templates);
       setRule(rule);
       setRoutes(routes);
     }).catch(err => setError(err.message));
@@ -155,6 +160,11 @@ export function Rules() {
         <option value="">请选择 Webhook 实例</option>
         {channels.filter(c => c.type === 'webhook').map(c => <option key={c.id} value={c.id}>{c.name}{!c.enabled && '（已停用）'} · {c.url}</option>)}
       </select></label>
+      <label>消息模板<select value={rule.template_id || ''} disabled={busy}
+        onChange={e => setRule({ ...rule, template_id: e.target.value })}>
+        <option value="">自动选择</option>
+        {templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+      </select></label>
       <label className="rule-enable"><input type="checkbox" checked={rule.enabled} disabled={busy}
         onChange={e => setRule({ ...rule, enabled: e.target.checked })} />启用规则</label>
       <button disabled={busy}>保存规则</button>
@@ -162,6 +172,6 @@ export function Rules() {
     {saved && <p role="status" className="success">规则已保存</p>}
     {error && <p role="alert">{error}</p>}
   </section>
-  {routes && <OrderedRules sources={sources} channels={channels} initial={routes} />}
+  {routes && <OrderedRules sources={sources} channels={channels} templates={templates} initial={routes} />}
   </>;
 }

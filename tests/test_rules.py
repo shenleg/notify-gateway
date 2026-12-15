@@ -125,6 +125,51 @@ def test_rendered_content_dedup(serve, tmp_path):
             'alice 向 lab/game 的 main 分支推送了代码\n修复启动', f"gitea.push · alice · {record['event_id']}"]
 
 
+def test_custom_templates_share_preview_and_dedup(serve, tmp_path):
+    """同次推送保留不同预览正文；相同 Webhook 正文、不同邮件主题不重复发送。"""
+    with _receiver() as (url, received), serve() as client:
+        _login(client, tmp_path)
+        binding = _bind(client, url)
+        library = '/api/admin/templates'
+        first = {'name': '研发', 'body': '共用正文', 'overrides': {'webhook': '推送：{{ actor }}'}, 'subject': '研发'}
+        same = {'name': '副本', 'body': '推送：alice', 'subject': '不同邮件主题'}
+        last = {'name': '运维', 'body': '分支：{{ branch }}'}
+        broken = {'name': '缺字段', 'body': '{{ data.missing }}'}
+        keys = [client.post(library, json=draft).raise_for_status().json()['id']
+                for draft in (first, same, last, broken)]
+        client.put(_RULE, json=binding | {'template_id': keys[0]}).raise_for_status()
+        routes = [_rule(binding, id=name, template_id=key) for name, key in zip(
+            ('same', 'broken', 'ops'), (keys[1], keys[3], keys[2]))]
+        client.put(_RULES, json=routes).raise_for_status()
+        trace = _push(client, binding['source_id'], payload=_MAIN).raise_for_status().json()['trace_id']
+        expected = [client.post(library + '/preview', json={
+            'trace_id': trace, 'draft': {key: value for key, value in draft.items() if key != 'name'},
+        }).raise_for_status().json()['messages']['webhook']['body'] for draft in (first, last)]
+        deadline = time.monotonic() + 5  # 等待队列送达再比对实收内容。
+        while time.monotonic() < deadline and len(received) < 2:
+            time.sleep(0.05)
+        assert [body['message'] for _, _, body in received] == expected == ['推送：alice', '分支：main']
+        assert len(client.get(_DELIVERIES, params={'trace_id': trace}).raise_for_status().json()) == 2
+        [event] = _records(client)
+        assert 'same：已匹配' in event['reason'] and '重复通知已合并' in event['reason']
+        assert '缺失字段 data.missing' in event['reason']
+
+
+def test_mail_subject_dedup():
+    """路由试算保留同地址同正文但主题不同的邮件，并合并正文和主题都相同的副本。"""
+    event = {'source_id': 'ci', 'type': 'build.failed', 'actor': 'alice'}
+    binding = {'source_id': 'ci', 'channel_id': 'mail'}
+    drafts = [dict(id='first', body='构建失败', subject='{{ actor }}'),
+              dict(id='copy', body='构建失败', subject='alice'),
+              dict(id='different', body='构建失败', subject='请处理')]
+    config = {'templates': drafts,
+              'channels': [{'id': 'mail', 'url': 'team@example.test', 'type': 'smtp', 'enabled': True}],
+              'rules': [_rule(binding, id=draft['id'], template_id=draft['id'], event_type='build.failed')
+                        for draft in drafts]}
+    assert [(task['rule_id'], task['message'], task['subject']) for task in evaluate(event, config)['tasks']] == [
+        ('first', '构建失败', 'alice'), ('different', '构建失败', '请处理')]
+
+
 def test_actual_requests_per_channel(serve, tmp_path):
     """首登规则和多条路由共享去重范围；另一实例独立成功，不替失败渠道重发。"""
     with _receiver(400) as (dev, rejected), _receiver() as (ops, received), serve() as client:

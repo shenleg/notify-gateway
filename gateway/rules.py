@@ -19,10 +19,12 @@ class PushRule(BaseModel, extra='forbid', str_strip_whitespace=True):
     repository: str = ''
     branch: str = 'main'
     channel_id: str = ''
+    template_id: str | None = None
 
 
 def validate_rule(rule: PushRule, config: dict) -> None:
     """核对 rule 对 config 的引用；通过时无返回值，缺少必要绑定时抛出 ValueError。"""
+    templates.resolve(config, rule.template_id)
     if not rule.enabled:
         return
     if not any(s['id'] == rule.source_id and s['type'] == 'gitea' for s in config['sources']):
@@ -56,9 +58,6 @@ def validate_config(items: list) -> None:
         if rule.id in seen:
             raise ConfigError(f'[{i}].id：规则标识重复或已保留')
         seen.add(rule.id)
-        if (rule.template_id and rule.template_id not in templates.BUILTINS
-                or rule.template_id == templates.PUSH and rule.event_type != 'gitea.push'):
-            raise ConfigError(f'[{i}].template_id：模板不存在或不适用于此事件类型')
         try:
             conditions.validate(rule.conditions)
         except ConfigError as exc:
@@ -90,6 +89,14 @@ def check_bindings(config: dict, db: sqlite3.Connection) -> None:
             raise ConfigError(f'rules[{i}].source_id：事件源不存在')
         if not channels.issuperset(item['channel_ids']):
             raise ConfigError(f'rules[{i}].channel_ids：渠道不存在')
+        template_id = item.get('template_id')
+        path = f'rules[{i}].template_id'
+        try:
+            templates.resolve(config, template_id)
+        except templates.TemplateError as exc:
+            raise ConfigError(f'{path}：{exc}') from None
+        if template_id == 'gitea-push' and item['event_type'] != 'gitea.push':
+            raise ConfigError(f'{path}：模板不适用于此事件类型')
     if 'push_rule' in config:
         rule = PushRule.model_validate(config['push_rule'])
         try:
@@ -103,7 +110,7 @@ def _ordered(config):
     push = PushRule(**config.get('push_rule', {}))
     if push.enabled:
         yield Rule(id='push_rule', enabled=True, source_id=push.source_id, event_type='gitea.push',
-                   channel_ids=[push.channel_id]), push
+                   channel_ids=[push.channel_id], template_id=push.template_id or ''), push
     for item in config.get('rules', []):
         yield Rule.model_validate(item), None
 
@@ -143,14 +150,20 @@ def evaluate(event: dict, config: dict) -> dict:
                     reason += f'，{channel_id} 渠道不存在或未启用'
                     continue
                 address = channel['url']
-                message = templates.render(event, rule.template_id)
-                # 规则或模板标识不同不代表用户会收到不同的消息。
+                try:
+                    message = templates.render_message(event, config, rule.template_id, channel['type'])
+                except templates.TemplateError as exc:
+                    # 缺字段只影响当前渠道，不能让整批待处理事件不断回滚。
+                    reason += f'，{channel_id} 模板渲染失败：{exc}'
+                    continue
+                # 以渠道真正发出的内容比较，不看模板标识或不适用的主题。
                 key = (channel_id, address, message)
                 if key in seen:
                     reason += f'，{channel_id} 重复通知已合并'
                     continue
                 seen.add(key)
-                tasks.append({'rule_id': rule.id, 'channel_id': channel_id, 'address': address, 'message': message})
+                tasks.append({'rule_id': rule.id, 'channel_id': channel_id, 'address': address,
+                              'message': message.body, 'subject': message.subject})
             if rule.stop:
                 outcome, reason = 'stopped', reason + '，停止后续匹配'
         results.append({'rule_id': rule.id, 'status': outcome, 'reason': reason})
@@ -163,7 +176,7 @@ def evaluate(event: dict, config: dict) -> dict:
 @admin.get('/push')
 def _get(request: Request):
     config = request.app.state.store.read_config()
-    return PushRule(**config.get('push_rule', {}))
+    return PushRule(**config.get('push_rule', {})).model_dump(exclude_none=True)
 
 
 @admin.put('/push')
@@ -174,6 +187,6 @@ def _save(request: Request, rule: PushRule):
         previous = config.get('push_rule', {}).get('enabled', False)
         action = 'rule.enable' if rule.enabled else 'rule.disable'
         store.audit(db, request.state.actor, action if previous != rule.enabled else 'rule.update')
-        config['push_rule'] = rule.model_dump()
+        config['push_rule'] = rule.model_dump(exclude_none=True)
         store.write_config(config)
-    return rule
+    return config['push_rule']
