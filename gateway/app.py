@@ -32,7 +32,7 @@ def create_app() -> FastAPI:
     app.state.source_adapters, app.state.source_errors = discover(
         root / 'sources', SourceManifest, 'parse', sources.BUILTINS)
     app.state.channel_adapters, app.state.channel_errors = discover(
-        root / 'channels', ChannelManifest, 'send', {'webhook', 'nwt'})
+        root / 'channels', ChannelManifest, 'send', {'webhook', 'smtp', 'nwt'})
     for kind in app.state.channel_adapters:
         store.register_instance('channels', kind, external_channels.Config.model_validate)
     store.register_config_check(lambda value, db: external_channels.check(value, db, app.state.channel_adapters))
@@ -50,6 +50,7 @@ def create_app() -> FastAPI:
     store.register_instance('sources', 'webhook', sources.InboundConfig.model_validate)
     store.register_instance('channels', 'webhook', channels.validate_config)
     store.register_instance('channels', 'nwt', nwt_admin.validate_config)
+    store.register_instance('channels', 'smtp', channels.validate_config)
     store.register_config_check(lambda value, db: sources.check_secrets(value, db, app.state.source_adapters))
     store.register_config_check(channels.check_tokens)
     store.register_config_check(nwt_admin.check_tokens)
@@ -115,8 +116,8 @@ def create_app() -> FastAPI:
         events.initialize(db)
         notification_controls.initialize(db)
         nwt_admin.initialize(db)
+        channels.initialize(db, store)
         deliveries.initialize(db, store)
-        channels.initialize(db, store.read_config())
     admin.include_router(deliveries.admin)
     admin.include_router(notification_controls.admin)
     admin.include_router(resend.admin)

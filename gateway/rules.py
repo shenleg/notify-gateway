@@ -5,7 +5,8 @@ import sqlite3
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, JsonValue
 
-from . import channels, conditions, events, templates
+from . import channels, conditions, events, smtp, templates
+from .targets import DynamicPerson, FixedPerson, resolve_targets
 from .config_schema import ConfigError
 from .logs import redact
 
@@ -47,6 +48,7 @@ class Rule(BaseModel, extra='forbid'):
     channel_ids: list[str] = Field(min_length=1)
     template_id: str = ''
     stop: bool = Field(default=False, strict=True)
+    targets: list[FixedPerson | DynamicPerson] | None = Field(default=None, min_length=1)
 
 
 def validate_config(items: list) -> None:
@@ -67,7 +69,8 @@ def validate_config(items: list) -> None:
 
 @admin.get('')
 def _list(request: Request):
-    return [Rule.model_validate(item) for item in request.app.state.store.read_config().get('rules', [])]
+    return [Rule.model_validate(item).model_dump(exclude_none=True)
+            for item in request.app.state.store.read_config().get('rules', [])]
 
 
 @admin.put('')
@@ -75,10 +78,10 @@ def _replace(request: Request, items: list[Rule]):
     store = request.app.state.store
     with store.transaction() as db:
         config = store.read_config()
-        config['rules'] = [rule.model_dump() for rule in items]
+        config['rules'] = [rule.model_dump(exclude_none=True) for rule in items]
         store.audit(db, request.state.actor, 'rules.update')
         store.write_config(config)
-    return items
+    return config['rules']
 
 
 def check_bindings(config: dict, db: sqlite3.Connection) -> None:
@@ -149,6 +152,10 @@ def evaluate(event: dict, config: dict, *, is_closed=None) -> dict:
             status = 'matched'
             blocked = 0
             rule_closed = is_closed is not None and is_closed(None, rule.id)
+            people = resolve_targets(event, config, rule.targets or [])
+            for result in people:
+                if result['status'] != 'mapped':
+                    reason += f"，{result['target']}：{result['reason']}"
             for channel_id in rule.channel_ids:
                 if rule_closed or (is_closed is not None and is_closed(channel_id, rule.id)):
                     blocked += 1
@@ -158,23 +165,44 @@ def evaluate(event: dict, config: dict, *, is_closed=None) -> dict:
                 if not channel or not channel['enabled']:
                     reason += f'，{channel_id} 渠道不存在或未启用'
                     continue
-                address = channels.resolve_address(channel)
-                try:
-                    message = templates.render_message(event, config, rule.template_id, channel['type'])
-                except templates.TemplateError as exc:
-                    # 缺字段只影响当前渠道，不能让整批待处理事件不断回滚。
-                    render_failed = True
-                    reason += f'，{channel_id} 模板渲染失败：{exc}'
-                    continue
-                # 以渠道真正发出的内容比较，不看模板标识或不适用的主题。
-                key = (channel_id, address, message)
-                if key in seen:
-                    reason += f'，{channel_id} 重复通知已合并'
-                    continue
-                seen.add(key)
-                tasks.append({'rule_id': rule.id, 'channel_id': channel_id, 'channel_type': channel['type'],
-                              'address': address,
-                              'message': message.body, 'subject': message.subject})
+                recipients = [(channel.get('url') if channel['type'] == 'smtp' else channels.resolve_address(channel), None)]
+                # 兼容旧试算调用的 url 形状；正式 SMTP 配置不接受 url，更不会用服务器作收件人。
+                if channel['type'] == 'smtp' and (rule.targets or 'url' not in channel):
+                    recipients = []
+                    if not rule.targets:
+                        reason += f'，{channel_id} 未配置个人目标'
+                    for person in people:
+                        if person['status'] != 'mapped':
+                            continue
+                        address = person['email']
+                        if not address or not smtp.valid_address(address):
+                            detail = '缺少邮箱' if not address else '邮箱无效'
+                            reason += f"，{channel_id}：{person['name']} {detail}"
+                            continue
+                        recipients.append((address, person))
+                for address, person in recipients:
+                    if not address:
+                        continue
+                    scope = event
+                    if person:
+                        # 模板只需要展示名和稳定人员标识，不向模板暴露联系方式。
+                        scope = event | {'recipient': {'name': person['name'], 'person_id': person['person_id']}}
+                    try:
+                        message = templates.render_message(scope, config, rule.template_id, channel['type'])
+                    except templates.TemplateError as exc:
+                        render_failed = True
+                        label = person['name'] if person else channel_id
+                        reason += f'，{label} 模板渲染失败：{exc}'
+                        continue
+                    # 比较渠道实际发出的内容，而非模板标识。
+                    key = (channel_id, address, message)
+                    if key in seen:
+                        reason += f'，{channel_id} 重复通知已合并'
+                        continue
+                    seen.add(key)
+                    tasks.append({'rule_id': rule.id, 'channel_id': channel_id, 'channel_type': channel['type'],
+                                  'address': address,
+                                  'message': message.body, 'subject': message.subject})
             if rule.stop and not rule_closed:
                 outcome, reason = 'stopped', reason + '，停止后续匹配'
             elif blocked == len(rule.channel_ids):

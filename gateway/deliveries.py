@@ -123,7 +123,7 @@ def claim(db: sqlite3.Connection) -> tuple[dict | None, float | None]:
             return None, delay
         delivery_id = pending['delivery_id']
     task = db.execute("""UPDATE deliveries SET status='sending', next_retry_at=NULL WHERE delivery_id=?
-                         RETURNING delivery_id, notification_id, channel_id, channel_type, address, message""",
+                         RETURNING delivery_id, notification_id, channel_id, channel_type, address, message, subject""",
                       (delivery_id,)).fetchone()
     db.execute("INSERT INTO attempts(delivery_id, started_at, status) VALUES (?, ?, 'sending')",
                (delivery_id, now.isoformat()))

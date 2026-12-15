@@ -6,12 +6,16 @@ import { NwtChannels } from './NwtChannels';
 
 type Channel = {
   id: string; type: string; name: string; enabled: boolean;
-  url?: string; auth?: 'none' | 'bearer'; settings?: Record<string, string>;
+  host?: string; port?: number; sender?: string; encryption?: 'none' | 'starttls' | 'tls';
+  url?: string; auth?: 'none' | 'bearer' | 'password'; settings?: Record<string, string>;
 };
 type TestRecord = {
   id: number; name: string; time: string; status: string; detail: string; http_status: number | null;
 };
 const empty: Channel = { id: '', type: 'webhook', name: '', url: '', enabled: false, auth: 'none' };
+
+const emptySmtp: Channel = { id: '', type: 'smtp', name: '', host: '', port: 587, sender: '',
+  enabled: false, auth: 'none', encryption: 'starttls' };
 
 /** 按类型呈现渠道管理界面；无参数，子页面处理请求错误。 */
 export function Channels() {
@@ -35,6 +39,8 @@ function StandardChannels() {
   const [tests, setTests] = useState<TestRecord[]>([]);
   const [editing, setEditing] = useState<Channel>();
   const [target, setTarget] = useState('');
+  const [address, setAddress] = useState('');
+  const smtpTarget = channels.some(item => item.id === target && item.type === 'smtp');
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
 
@@ -54,18 +60,24 @@ function StandardChannels() {
 
   function edit(channel?: Channel) {
     setTarget('');
+    setAddress('');
     setError('');
     setEditing(channel);
   }
 
   const manifest = catalog.adapters.find(item => item.id === editing?.type);
-  const available = (item: Channel) => item.type === 'webhook' || catalog.adapters.some(a => a.id === item.type);
-  const address = (item: Channel) => item.url ?? item.settings?.address;
+  const available = (item: Channel) => item.type === 'webhook' || item.type === 'smtp'
+    || catalog.adapters.some(a => a.id === item.type);
+  const endpoint = (item: Channel) => item.type === 'smtp'
+    ? `${item.host}:${item.port}` : item.url ?? item.settings?.address;
 
   return <section className="channels">
     <div className="channel-row">
       <h2>渠道实例</h2>
-      {!editing && <button disabled={busy} onClick={() => edit(empty)}>新增 Webhook</button>}
+      {!editing && <div className="channel-actions">
+        <button disabled={busy} onClick={() => edit(empty)}>新增 Webhook</button>
+        <button disabled={busy} onClick={() => edit(emptySmtp)}>新增 SMTP</button>
+      </div>}
     </div>
     {!editing && catalog.adapters.map(adapter => <div className="channel-row" key={adapter.id}>
       <div>{adapter.name} · {adapter.version}</div>
@@ -84,7 +96,11 @@ function StandardChannels() {
       void run(async () => {
         await api(id ? `admin/channels/${id}` : 'admin/channels', id ? 'PUT' : 'POST', manifest
           ? { ...common, settings: readAdapterSettings(data, manifest) }
-          : { ...common, auth, url: String(data.get('url')).trim(), token: data.get('token') || undefined });
+          : type === 'smtp' ? {
+            ...common, auth, host: String(data.get('host')).trim(), port: Number(data.get('port')),
+            sender: String(data.get('sender')).trim(), encryption: data.get('encryption'),
+            username: data.get('username') || undefined, password: data.get('password') || undefined,
+          } : { ...common, auth, url: String(data.get('url')).trim(), token: data.get('token') || undefined });
         edit();
         await load();
       });
@@ -94,6 +110,21 @@ function StandardChannels() {
         <AdapterFields manifest={manifest} initial={editing.settings}
           secretHint="留空沿用原凭据，更换地址须重新填写" />
         <details><summary>请求示例</summary><pre>{JSON.stringify(manifest.example, null, 2)}</pre></details>
+      </> : editing.type === 'smtp' ? <>
+        <label>SMTP 服务器<input name="host" defaultValue={editing.host} required maxLength={253} /></label>
+        <label>SMTP 端口<input name="port" type="number" min={1} max={65535} defaultValue={editing.port} required /></label>
+        <label>加密方式<select name="encryption" defaultValue={editing.encryption}>
+          <option value="starttls">STARTTLS</option><option value="tls">TLS</option><option value="none">不加密</option>
+        </select></label>
+        <label>发件邮箱<input name="sender" type="email" defaultValue={editing.sender} required /></label>
+        <label>认证方式<select value={editing.auth} onChange={event => setEditing({
+          ...editing, auth: event.target.value === 'password' ? 'password' : 'none',
+        })}><option value="none">无认证</option><option value="password">用户名与密码</option></select></label>
+        {editing.auth === 'password' && <>
+          <label>SMTP 用户名<input name="username" autoComplete="off" required={!editing.id} /></label>
+          <label>SMTP 密码<input name="password" type="password" autoComplete="new-password" required={!editing.id}
+            placeholder={editing.id ? '两项留空沿用凭据' : ''} /></label>
+        </>}
       </> : <>
       <label>接收地址<input type="url" name="url" defaultValue={editing.url} required
         placeholder="https://hooks.example/receive" maxLength={2048} /></label>
@@ -115,7 +146,7 @@ function StandardChannels() {
     </form> : <>
       {channels.map(channel => <div key={channel.id} className="channel-row">
         <div><strong>{channel.name}</strong> · {!available(channel) ? '适配器不可用' : channel.enabled ? '已启用' : '已停用'}
-          <div>{address(channel)}{channel.type === 'webhook' && ` · ${channel.auth === 'bearer' ? 'Bearer' : '无认证'}`}</div>
+          <div>{endpoint(channel)}{channel.type === 'smtp' && ' · SMTP'}{channel.type === 'webhook' && ` · ${channel.auth === 'bearer' ? 'Bearer' : '无认证'}`}</div>
         </div>
         <button className="plain" aria-label={`编辑${channel.name}`} disabled={busy || !available(channel)}
           onClick={() => edit(channel)}>编辑</button>
@@ -125,17 +156,20 @@ function StandardChannels() {
         if (!target) return;
         void run(async () => {
           setTarget('');
-          await api('admin/channels/test', 'POST', { channel_id: target });
+          setAddress('');
+          await api('admin/channels/test', 'POST', { channel_id: target, address: smtpTarget ? address.trim() : undefined });
           await load();
         });
       }}>
         <label>测试目标<select value={target} disabled={busy} required
-          onChange={event => setTarget(event.target.value)}>
+          onChange={event => { setTarget(event.target.value); setAddress(''); }}>
           <option value="">请选择已启用的端点</option>
           {channels.filter(item => item.enabled && available(item)).map(item =>
-            <option key={item.id} value={item.id}>{item.name} · {address(item)}</option>)}
+            <option key={item.id} value={item.id}>{item.name} · {endpoint(item)}</option>)}
         </select></label>
-        <button disabled={busy || !target}>发送测试消息</button>
+        {smtpTarget && <label>测试收件邮箱<input type="email" required value={address}
+          onChange={event => setAddress(event.target.value)} /></label>}
+        <button disabled={busy || !target || (smtpTarget && !address.trim())}>发送测试消息</button>
       </form>}
       {tests.length > 0 && <div aria-live="polite">
         <h3>测试记录</h3>
