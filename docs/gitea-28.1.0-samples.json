@@ -1,0 +1,613 @@
+[
+  {
+    "step": "disabled-main",
+    "event": "push",
+    "exact": "push",
+    "delivery": "delivery-1",
+    "body_sha256": "773dec0fbcaed394e933f11c1f34f70a5759ea7d02c0fa4ac28bda2c3d06aecc",
+    "action": null,
+    "sender": "alice",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "ref": "refs/heads/main",
+    "before": "93d9b992de75919b9e199068e9beef73b8a4738f",
+    "after": "b7e501c2eedede9e5788d28affe79fd2dc211c61"
+  },
+  {
+    "step": "main-2",
+    "event": "push",
+    "exact": "push",
+    "delivery": "delivery-2",
+    "body_sha256": "faa932d40521809b0d0de5a15c6dab6717a70aa00408abd50ef8b4f12da29595",
+    "action": null,
+    "sender": "alice",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "ref": "refs/heads/main",
+    "before": "b7e501c2eedede9e5788d28affe79fd2dc211c61",
+    "after": "92d4962b8bbab135ea1384f3c0a9a2279f290beb"
+  },
+  {
+    "step": "main-3",
+    "event": "push",
+    "exact": "push",
+    "delivery": "delivery-3",
+    "body_sha256": "b53b414d8debbb579de9ccd0738f7996031ec199cb8146d1f54125a2f7bcf2c8",
+    "action": null,
+    "sender": "alice",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "ref": "refs/heads/main",
+    "before": "92d4962b8bbab135ea1384f3c0a9a2279f290beb",
+    "after": "19ef296eb79b4756d7030fb0902d5ac7d8ba59dc"
+  },
+  {
+    "step": "main-3-history-replay",
+    "event": "push",
+    "exact": "push",
+    "delivery": "delivery-4",
+    "body_sha256": "b53b414d8debbb579de9ccd0738f7996031ec199cb8146d1f54125a2f7bcf2c8",
+    "action": null,
+    "sender": "alice",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "ref": "refs/heads/main",
+    "before": "92d4962b8bbab135ea1384f3c0a9a2279f290beb",
+    "after": "19ef296eb79b4756d7030fb0902d5ac7d8ba59dc"
+  },
+  {
+    "step": "non-main",
+    "event": "push",
+    "exact": "push",
+    "delivery": "delivery-5",
+    "body_sha256": "7cd87867ea66e504b9f947e01556a9a5723763302b6f1c375cfcecc515102c1a",
+    "action": null,
+    "sender": "alice",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "ref": "refs/heads/review",
+    "before": "0000000000000000000000000000000000000000",
+    "after": "43ae1398b17f4d63a47fbf42d2b30ad245dc3232"
+  },
+  {
+    "step": "preselected-bob",
+    "event": "pull_request",
+    "exact": "pull_request_review_request",
+    "delivery": "delivery-6",
+    "body_sha256": "f48c4413afdc68b9c6f632c9d2cc9fdc7260b5d3f826f5c95d931eb7a14b5218",
+    "action": "review_requested",
+    "sender": "alice",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "pull_request": {
+      "id": 1,
+      "number": 1,
+      "merged": false,
+      "requested_reviewers": [
+        "bob"
+      ]
+    },
+    "requested_reviewer": {
+      "id": 2,
+      "login": "bob"
+    }
+  },
+  {
+    "step": "pr-open",
+    "event": "pull_request",
+    "exact": "pull_request",
+    "delivery": "delivery-7",
+    "body_sha256": "b08def419c7acf1a2a74577e8642676e799cce1ecbcf6bc5f7f8aaad9d7062aa",
+    "action": "opened",
+    "sender": "alice",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "pull_request": {
+      "id": 1,
+      "number": 1,
+      "merged": false,
+      "requested_reviewers": [
+        "bob"
+      ]
+    }
+  },
+  {
+    "step": "request-carol",
+    "event": "pull_request",
+    "exact": "pull_request_review_request",
+    "delivery": "delivery-8",
+    "body_sha256": "fa11d7b499153af091d4db721af95a8cc0eb4b0bcafd6caaf9a422dea91b8929",
+    "action": "review_requested",
+    "sender": "alice",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "pull_request": {
+      "id": 1,
+      "number": 1,
+      "merged": false,
+      "requested_reviewers": [
+        "bob",
+        "carol"
+      ]
+    },
+    "requested_reviewer": {
+      "id": 3,
+      "login": "carol"
+    }
+  },
+  {
+    "step": "remove-carol",
+    "event": "pull_request",
+    "exact": "pull_request_review_request",
+    "delivery": "delivery-9",
+    "body_sha256": "d58234f755456549488d5a9550080f4296c41dd02f76f76b7aeb2e6ca4341d29",
+    "action": "review_request_removed",
+    "sender": "alice",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "pull_request": {
+      "id": 1,
+      "number": 1,
+      "merged": false,
+      "requested_reviewers": [
+        "bob"
+      ]
+    },
+    "requested_reviewer": {
+      "id": 3,
+      "login": "carol"
+    }
+  },
+  {
+    "step": "request-carol-again",
+    "event": "pull_request",
+    "exact": "pull_request_review_request",
+    "delivery": "delivery-10",
+    "body_sha256": "f357f088db4dab42b0fa62125fcf6ea46413dfa11101cbc1ea78933fc94d1fa8",
+    "action": "review_requested",
+    "sender": "alice",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "pull_request": {
+      "id": 1,
+      "number": 1,
+      "merged": false,
+      "requested_reviewers": [
+        "bob",
+        "carol"
+      ]
+    },
+    "requested_reviewer": {
+      "id": 3,
+      "login": "carol"
+    }
+  },
+  {
+    "step": "request-carol-history-replay",
+    "event": "pull_request",
+    "exact": "pull_request_review_request",
+    "delivery": "delivery-11",
+    "body_sha256": "f357f088db4dab42b0fa62125fcf6ea46413dfa11101cbc1ea78933fc94d1fa8",
+    "action": "review_requested",
+    "sender": "alice",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "pull_request": {
+      "id": 1,
+      "number": 1,
+      "merged": false,
+      "requested_reviewers": [
+        "bob",
+        "carol"
+      ]
+    },
+    "requested_reviewer": {
+      "id": 3,
+      "login": "carol"
+    }
+  },
+  {
+    "step": "review-rejected",
+    "event": "pull_request_rejected",
+    "exact": "pull_request_review_rejected",
+    "delivery": "delivery-12",
+    "body_sha256": "ec7570b33f60f36b057e6ed51ec8eada37ee48c44f30ca49de2dee44545dee7d",
+    "action": "reviewed",
+    "sender": "bob",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "pull_request": {
+      "id": 1,
+      "number": 1,
+      "merged": false,
+      "requested_reviewers": [
+        "carol",
+        "bob"
+      ]
+    },
+    "requested_reviewer": {
+      "id": 2,
+      "login": "bob"
+    },
+    "review": {
+      "type": "pull_request_review_rejected",
+      "content": "虚构评审 rejected"
+    }
+  },
+  {
+    "step": "review-comment",
+    "event": "pull_request_comment",
+    "exact": "pull_request_review_comment",
+    "delivery": "delivery-13",
+    "body_sha256": "78914530ee3d6506670955171a844874660a61e0197bbd736c596e6d2a7292df",
+    "action": "reviewed",
+    "sender": "carol",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "pull_request": {
+      "id": 1,
+      "number": 1,
+      "merged": false,
+      "requested_reviewers": [
+        "bob",
+        "carol"
+      ]
+    },
+    "requested_reviewer": {
+      "id": 3,
+      "login": "carol"
+    },
+    "review": {
+      "type": "pull_request_review_comment",
+      "content": "虚构评审 comment"
+    }
+  },
+  {
+    "step": "review-approved",
+    "event": "pull_request_approved",
+    "exact": "pull_request_review_approved",
+    "delivery": "delivery-14",
+    "body_sha256": "31619aa49563b9c80e37cd37a2dbbc321f0408d5b93ee3da7dd7b21bca32e6cb",
+    "action": "reviewed",
+    "sender": "bob",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "pull_request": {
+      "id": 1,
+      "number": 1,
+      "merged": false,
+      "requested_reviewers": [
+        "carol",
+        "bob"
+      ]
+    },
+    "requested_reviewer": {
+      "id": 2,
+      "login": "bob"
+    },
+    "review": {
+      "type": "pull_request_review_approved",
+      "content": "虚构评审 approved"
+    }
+  },
+  {
+    "step": "issue-open",
+    "event": "issues",
+    "exact": "issues",
+    "delivery": "delivery-15",
+    "body_sha256": "3e9e9f35c4dbdc502fbb1c35354264968550e1f86bbc8f773639835fd077f126",
+    "action": "opened",
+    "sender": "alice",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "issue": {
+      "id": 2,
+      "number": 2,
+      "assignee": null,
+      "assignees": null
+    }
+  },
+  {
+    "step": "issue-assign",
+    "event": "issues",
+    "exact": "issue_assign",
+    "delivery": "delivery-16",
+    "body_sha256": "49e746eb86307774cfd70823ca3fddd7b3fcf69181ec2d18410d51ae254dccc6",
+    "action": "assigned",
+    "sender": "bob",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "issue": {
+      "id": 2,
+      "number": 2,
+      "assignee": "carol",
+      "assignees": [
+        "carol"
+      ]
+    }
+  },
+  {
+    "step": "issue-add-alice",
+    "event": "issues",
+    "exact": "issue_assign",
+    "delivery": "delivery-17",
+    "body_sha256": "320d7cdf134586f757087abef5190435ccf4e67cec4b9a2aac5b56e13b819c96",
+    "action": "assigned",
+    "sender": "bob",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "issue": {
+      "id": 2,
+      "number": 2,
+      "assignee": "carol",
+      "assignees": [
+        "carol",
+        "alice"
+      ]
+    }
+  },
+  {
+    "step": "issue-没有点名",
+    "event": "issue_comment",
+    "exact": "issue_comment",
+    "delivery": "delivery-18",
+    "body_sha256": "8f093ecea85744e88a5f8dd587ea1cdc7cc64c35a1daa587d48b4c50f48c84cd",
+    "action": "created",
+    "sender": "bob",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "issue": {
+      "id": 2,
+      "number": 2,
+      "assignee": "carol",
+      "assignees": [
+        "carol",
+        "alice"
+      ]
+    },
+    "comment": {
+      "id": 11,
+      "body": "没有点名"
+    },
+    "is_pull": false
+  },
+  {
+    "step": "issue-请 @carol 核对",
+    "event": "issue_comment",
+    "exact": "issue_comment",
+    "delivery": "delivery-19",
+    "body_sha256": "f8711ec45f5cc8d002cb0fab7552d055d65e9a9fe5d28f66f7986054e5615ca3",
+    "action": "created",
+    "sender": "bob",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "issue": {
+      "id": 2,
+      "number": 2,
+      "assignee": "carol",
+      "assignees": [
+        "carol",
+        "alice"
+      ]
+    },
+    "comment": {
+      "id": 12,
+      "body": "请 @carol 核对"
+    },
+    "is_pull": false
+  },
+  {
+    "step": "pull_request-没有点名",
+    "event": "issue_comment",
+    "exact": "pull_request_comment",
+    "delivery": "delivery-20",
+    "body_sha256": "65dada652b38ae744cd1277791e1af9551a7e88fe5288e10a642a011630e1bb7",
+    "action": "created",
+    "sender": "bob",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "pull_request": {
+      "id": 1,
+      "number": 1,
+      "merged": false,
+      "requested_reviewers": [
+        "carol",
+        "bob"
+      ]
+    },
+    "issue": {
+      "id": 1,
+      "number": 1,
+      "assignee": null,
+      "assignees": null
+    },
+    "comment": {
+      "id": 13,
+      "body": "没有点名"
+    },
+    "is_pull": true
+  },
+  {
+    "step": "pull_request-请 @carol 核对",
+    "event": "issue_comment",
+    "exact": "pull_request_comment",
+    "delivery": "delivery-21",
+    "body_sha256": "47dffaf92db869c944bee47e54af3463bfd0c445d047080c58896ecd58a9b5e9",
+    "action": "created",
+    "sender": "bob",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "pull_request": {
+      "id": 1,
+      "number": 1,
+      "merged": false,
+      "requested_reviewers": [
+        "carol",
+        "bob"
+      ]
+    },
+    "issue": {
+      "id": 1,
+      "number": 1,
+      "assignee": null,
+      "assignees": null
+    },
+    "comment": {
+      "id": 14,
+      "body": "请 @carol 核对"
+    },
+    "is_pull": true
+  },
+  {
+    "step": "issue-close",
+    "event": "issues",
+    "exact": "issues",
+    "delivery": "delivery-22",
+    "body_sha256": "bcb406275c982035fa6d68127bf21d27b1a27f9dd49ac3def61353b85deffccd",
+    "action": "closed",
+    "sender": "bob",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "issue": {
+      "id": 2,
+      "number": 2,
+      "assignee": "carol",
+      "assignees": [
+        "carol",
+        "alice"
+      ]
+    }
+  },
+  {
+    "step": "issue-reopen",
+    "event": "issues",
+    "exact": "issues",
+    "delivery": "delivery-23",
+    "body_sha256": "74d2ee003aec7fad24cfb7a7fe0ef311f9a3993bf27b829b666bfe6a2846501a",
+    "action": "reopened",
+    "sender": "bob",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "issue": {
+      "id": 2,
+      "number": 2,
+      "assignee": "carol",
+      "assignees": [
+        "carol",
+        "alice"
+      ]
+    }
+  },
+  {
+    "step": "pr-close",
+    "event": "pull_request",
+    "exact": "pull_request",
+    "delivery": "delivery-24",
+    "body_sha256": "6846c9f368e5bce66f94ec5e9bf6fe8ea6ea0d25f385d53e0efcb6d32b522197",
+    "action": "closed",
+    "sender": "alice",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "pull_request": {
+      "id": 1,
+      "number": 1,
+      "merged": false,
+      "requested_reviewers": [
+        "carol",
+        "bob"
+      ]
+    }
+  },
+  {
+    "step": "pr-reopen",
+    "event": "pull_request",
+    "exact": "pull_request",
+    "delivery": "delivery-25",
+    "body_sha256": "4d56aae8fea7c19962e018424fad5441965abe1944518fd182729b9ea4c8c189",
+    "action": "reopened",
+    "sender": "alice",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "pull_request": {
+      "id": 1,
+      "number": 1,
+      "merged": false,
+      "requested_reviewers": [
+        "carol",
+        "bob"
+      ]
+    }
+  },
+  {
+    "step": "pr-merge",
+    "event": "pull_request",
+    "exact": "pull_request",
+    "delivery": "delivery-26",
+    "body_sha256": "ed6d73213bd632ebcf6c8f656ad2c4e79e860d63470cfa96901f6899b632582a",
+    "action": "closed",
+    "sender": "alice",
+    "repository": {
+      "full_name": "alice/probe",
+      "default_branch": "main"
+    },
+    "pull_request": {
+      "id": 1,
+      "number": 1,
+      "merged": true,
+      "requested_reviewers": [
+        "carol",
+        "bob"
+      ]
+    }
+  }
+]

@@ -5,7 +5,7 @@ import hmac
 import json
 import re
 from collections.abc import Mapping
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
@@ -140,7 +140,7 @@ def _pull_request(payload: dict) -> dict:
     raise HTTPException(422, '不支持此 PR 操作或合并状态不明确')
 
 
-def _review_event(exact: str, payload: dict) -> dict:
+def _review_event(exact: str, payload: dict, delivery: str, body: bytes) -> dict:
     if exact == _REVIEW_REQUEST:
         change = _ReviewRequest(**payload)
         if change.action == 'review_requested':
@@ -158,9 +158,13 @@ def _review_event(exact: str, payload: dict) -> dict:
     data = change.model_dump() | {'author': change.pull_request.user.login}
     if kind == REVIEW_REQUESTED:
         data['reviewer'] = change.requested_reviewer.login
-    # 原生评审报文没有变化 ID 或操作时间；PR 快照、同样的正文和会变化的投递 UUID
-    # 都不能标识一次评审。保留每次有效接收，不吞掉独立变化；历史重投也可能再次发送。
-    return {'event_id': f'{kind}:receipt:{uuid4().hex}', 'type': kind, 'actor': change.sender.login,
+    # 投递 UUID 不在签名中，必须结合已验签的正文；只合并同一 HTTP 投递，不能把
+    # 换 UUID 的历史重投和独立评审混为一谈。缺少有效投递 UUID 时保留该次接收。
+    try:
+        delivery_key = f'delivery:{UUID(delivery).hex}:{hashlib.sha256(body).hexdigest()}'
+    except ValueError:
+        delivery_key = f'receipt:{uuid4().hex}'
+    return {'event_id': f'{kind}:{delivery_key}', 'type': kind, 'actor': change.sender.login,
             'repository': change.repository.full_name, 'occurred_at': None, 'data': data}
 
 
@@ -239,7 +243,7 @@ def parse(headers: Mapping[str, str], body: bytes, secret: str) -> dict:
         if kind == 'pull_request':
             return _pull_request(payload)
         if kind == _REVIEW_REQUEST or kind in _REVIEW_RESULTS:
-            return _review_event(kind, payload)
+            return _review_event(kind, payload, headers.get('x-gitea-delivery', ''), body)
         if kind != 'push':
             raise HTTPException(422, '不支持此 Gitea 事件类型')
         push = _Push(**payload)
