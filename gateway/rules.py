@@ -223,6 +223,7 @@ def evaluate(event: dict, config: dict, *, is_closed=None) -> dict:
                     tasks.append({'rule_id': rule.id, 'channel_id': channel_id, 'channel_type': channel['type'],
                                   'address': address,
                                   'message': message.body, 'subject': message.subject,
+                                  **({'person_id': person['person_id']} if person else {}),
                                   **({'target_kind': target_kind, 'target_id': target_id} if target_kind else {})})
             if rule.stop and not rule_closed:
                 outcome, reason = 'stopped', reason + '，停止后续匹配'

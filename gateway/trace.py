@@ -16,12 +16,14 @@ from .store import Store
 admin = APIRouter()
 _EVENT = '''e.trace_id, e.source_id, e.event_id, e.received_at, e.envelope, e.status, e.reason, e.duplicates,
             e.source_type, e.rule_results, e.outcome, e.processed_at, e.duplicate_at'''
-_TASK = '''SELECT n.trace_id, n.target, d.* FROM deliveries d
-           JOIN notifications n ON n.notification_id=d.notification_id'''
+# 一条通知可跨渠道；查找和显示投递目标时仍以任务的实际地址为准。
+_DELIVERY_TARGET = 'COALESCE(d.target_id, d.address)'
+_TASK = f'''SELECT n.trace_id, {_DELIVERY_TARGET} AS target, d.* FROM deliveries d
+            JOIN notifications n ON n.notification_id=d.notification_id'''
 _EVENT_FIELDS = {'trace_id': 'e.trace_id', 'source_type': 'e.source_type', 'source_id': 'e.source_id',
                  'event_status': 'e.status', 'event_outcome': 'COALESCE(e.outcome, e.status)',
                  **{key: f"json_extract(e.envelope, '$.{key}')" for key in ('type', 'repository', 'actor')}}
-_TASK_FIELDS = {'channel_id': 'd.channel_id', 'target': 'n.target', 'delivery_status': 'd.status'}
+_TASK_FIELDS = {'channel_id': 'd.channel_id', 'target': _DELIVERY_TARGET, 'delivery_status': 'd.status'}
 _EVENT_COLUMNS = ('trace_id', 'received_at', 'source_type', 'source_id', 'event_id', 'type', 'occurred_at',
                   'repository', 'actor', 'branch', 'status', 'outcome', 'reason', 'processed_at', 'duplicates',
                   'duplicate_at', 'rule_results', 'data')

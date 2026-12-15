@@ -112,12 +112,24 @@ def plan_deliveries(db: sqlite3.Connection, event: dict, config: dict, kind: str
 
 def enqueue_plan(db: sqlite3.Connection, trace_id: str, event: dict, kind: str, plan: dict) -> list[str]:
     """在 db 写事务中为 trace_id 入队 plan，用脱敏 event 渲染正文、用可信 kind 匹配控制范围；返回投递标识，写入失败透传。"""
-    return [deliveries.enqueue(db, trace_id, task['channel_id'], task['address'], task['message'],
-                               subject=task['subject'], channel_type=task['channel_type'],
-                               source_id=event['source_id'], event_type=kind, rule_id=task['rule_id'],
-                               protocol=plan['body_settings'].get(task['channel_id']), event=event,
-                               target_kind=task.get('target_kind'), target_id=task.get('target_id'))
-            for task in plan['tasks']]
+    notification_ids = {}
+    delivery_ids = []
+    for task in plan['tasks']:
+        person_id, target_id = task.get('person_id'), task.get('target_id')
+        target = person_id or target_id or task['address']
+        # 同一规则对同一业务目标只生成一条通知；地址和渠道专属内容仍逐任务固定。
+        target_kind = 'person' if person_id else task.get('target_kind', 'address')
+        key = (task['rule_id'], target_kind, target)
+        if key not in notification_ids:
+            notification_ids[key] = deliveries.create_notification(db, trace_id, target)
+        delivery_ids.append(deliveries.enqueue(
+            db, notification_ids[key], task['channel_id'], task['address'], task['message'],
+            subject=task['subject'], channel_type=task['channel_type'],
+            source_id=event['source_id'], event_type=kind, rule_id=task['rule_id'],
+            protocol=plan['body_settings'].get(task['channel_id']), event=event,
+            target_kind=task.get('target_kind'), target_id=target_id,
+        ))
+    return delivery_ids
 
 
 def process_pending(store: Store) -> None:

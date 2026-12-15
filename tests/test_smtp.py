@@ -31,8 +31,11 @@ def _data_line(stream):
 
 
 @contextmanager
-def _mailbox(context=None, *, implicit=False):
-    """提供回环 SMTP 端口与捕获的信封、MIME 消息；套接字错误透传。"""
+def _mailbox(context=None, *, implicit=False, password=lambda: _PASSWORD, reject=None):
+    """用可选 TLS 和当前 password 回调提供回环 SMTP；reject 可为指定邮件返回拒收码。
+
+    产出监听端口和实际接收的信封、MIME 消息；回调或套接字错误透传。
+    """
     received = []
 
     class Receiver(StreamRequestHandler):
@@ -67,7 +70,7 @@ def _mailbox(context=None, *, implicit=False):
                     secured = True
                     continue
                 elif command == b'AUTH':
-                    expected = b'\x00gateway\x00' + _PASSWORD.encode()
+                    expected = b'\x00gateway\x00' + password().encode()
                     valid = argument.startswith(b'PLAIN ') and base64.b64decode(argument[6:]) == expected
                     authenticated = valid and secured
                     reply = b'235 Authenticated\r\n' if authenticated else b'535 Rejected\r\n'
@@ -81,8 +84,13 @@ def _mailbox(context=None, *, implicit=False):
                 elif command == b'DATA':
                     self.wfile.write(b'354 Send message\r\n')
                     data = b''.join(iter(lambda: _data_line(self.rfile), b''))
-                    received.append((sender, recipients, BytesParser(policy=policy.default).parsebytes(data)))
-                    reply = b'250 Accepted\r\n'
+                    message = BytesParser(policy=policy.default).parsebytes(data)
+                    code = reject(message) if reject else None
+                    if code:
+                        reply = f'{code} Controlled rejection\r\n'.encode()
+                    else:
+                        received.append((sender, recipients, message))
+                        reply = b'250 Accepted\r\n'
                 elif command == b'QUIT':
                     self.wfile.write(b'221 Bye\r\n')
                     return
@@ -239,9 +247,8 @@ def test_smtp_browser(serve, tmp_path):
 
 
 
-@pytest.mark.parametrize('encryption', ['starttls', 'tls'])
-def test_smtp_auth_tls(serve, tmp_path, monkeypatch, encryption):
-    """真实 TLS 握手后才认证；错误口令不泄露，正确口令重启后仍可使用。"""
+def _local_tls(tmp_path, monkeypatch):
+    """生成 tmp_path 专用回环证书，通过 monkeypatch 仅给测试子进程设置信任；返回服务端 TLS 上下文，生成失败透传。"""
     cert, key = tmp_path / 'local-smtp.pem', tmp_path / 'local-smtp-key.pem'
     # 每次现场生成回环专用证书；不依赖真实证书或修改系统信任库。
     subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-noenc', '-days', '1',
@@ -250,6 +257,13 @@ def test_smtp_auth_tls(serve, tmp_path, monkeypatch, encryption):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
     monkeypatch.setenv('SSL_CERT_FILE', str(cert))
+    return context
+
+
+@pytest.mark.parametrize('encryption', ['starttls', 'tls'])
+def test_smtp_auth_tls(serve, tmp_path, monkeypatch, encryption):
+    """真实 TLS 握手后才认证；错误口令不泄露，正确口令重启后仍可使用。"""
+    context = _local_tls(tmp_path, monkeypatch)
     with _mailbox(context, implicit=encryption == 'tls') as (port, received):
         with serve() as client:
             _login(client, tmp_path)

@@ -107,12 +107,20 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
         finish(db, row['delivery_id'], result_type('unknown', '上次发送中断，未能确认结果'), store)
 
 
-def enqueue(db: sqlite3.Connection, trace_id: str, channel_id: str, address: str, message: str,
+def create_notification(db: sqlite3.Connection, trace_id: str, target: str) -> str:
+    """在 db 为 trace_id 下的 target 登记一条通知并返回标识；存储错误透传。"""
+    notification_id = uuid4().hex
+    db.execute('INSERT INTO notifications(notification_id,trace_id,target) VALUES (?,?,?)',
+               (notification_id, trace_id, target))
+    return notification_id
+
+
+def enqueue(db: sqlite3.Connection, notification_id: str, channel_id: str, address: str, message: str,
             subject: str | None = None, *, source_id: str, event_type: str, rule_id: str,
             channel_type: str, protocol: dict | None = None, event: dict | None = None,
             target_kind: nwt.TargetKind | None = None, target_id: str | None = None) -> str:
-    """在 db 内为 trace_id 固定渠道、地址、内容、策略归属及可选原始内网通目标或 Webhook 正文；返回新投递标识，写入失败透传。"""
-    notification_id, delivery_id = uuid4().hex, uuid4().hex
+    """在 db 为 notification_id 固定投递渠道、地址、内容、策略归属及可选内网通目标或 Webhook 正文；返回新投递标识，写入失败透传。"""
+    delivery_id = uuid4().hex
     body = body_format = None
     if protocol is not None:
         settings = webhook.Protocol.model_validate(protocol)
@@ -123,8 +131,6 @@ def enqueue(db: sqlite3.Connection, trace_id: str, channel_id: str, address: str
         except (ValueError, RecursionError):
             # 保留任务以便追踪固定原因；缺字段不触发 HTTP，亦不回滚其他任务。
             pass
-    db.execute('INSERT INTO notifications(notification_id,trace_id,target) VALUES (?,?,?)',
-               (notification_id, trace_id, target_id if target_id is not None else address))
     db.execute('''INSERT INTO deliveries
                   (delivery_id,notification_id,channel_id,channel_type,address,message,subject,created_at,
                    source_id,event_type,rule_id,body,body_format,target_kind,target_id)
