@@ -117,7 +117,7 @@ class Store:
         previous = self.current_version(db)
         try:
             config = parse_yaml(self.config_path.read_text())
-            self._schema.validate(config, db)
+            self._schema.validate(config, db, yaml.safe_load(previous['yaml']) if previous else None)
         except ConfigError as exc:
             self.config_error = str(exc)
         except (OSError, UnicodeError):
@@ -144,7 +144,9 @@ class Store:
     def write_config(self, config: dict) -> None:
         """在调用方写事务中原子替换完整配置；序列化或落盘失败抛出并保留原文件。"""
         # 所有表单在获得同一把写锁后才读配置，避免并发更新覆盖其他分区。
-        self._schema.validate(config, self._db.get())
+        db = self._db.get()
+        previous = self.current_version(db)
+        self._schema.validate(config, db, yaml.safe_load(previous['yaml']) if previous else None)
         pending = self.config_path.with_suffix('.pending')
         text = yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
         self._snapshot(self._db.get(), text)

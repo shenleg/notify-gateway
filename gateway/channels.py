@@ -150,7 +150,7 @@ def _find(config: dict, channel_id: str) -> dict | None:
 
 def resolve_address(channel: dict) -> str:
     """从已验证的 channel 配置返回应写入任务快照的固定地址；缺少结构时抛 KeyError。"""
-    return channel['url'] if channel['type'] == 'webhook' else channel['settings']['address']
+    return channel['settings']['address'] if 'settings' in channel else channel['url']
 
 
 def send_once(store: Store, adapters: external_channels.Registry, *, channel_id: str,

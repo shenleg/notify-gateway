@@ -33,6 +33,7 @@ class _Push(BaseModel):
     before: str = Field(pattern=r'^[0-9a-f]{40}([0-9a-f]{24})?$')
     after: str = Field(pattern=r'^[0-9a-f]{40}([0-9a-f]{24})?$')
     head_commit: _Commit | None = None
+    commits: list[_Commit] | None = None
 
 
 def parse(headers: Mapping[str, str], body: bytes, secret: str) -> dict:

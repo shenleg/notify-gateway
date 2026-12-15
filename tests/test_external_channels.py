@@ -2,16 +2,20 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+from threading import Event
 
 import pytest
 import yaml
 from playwright.sync_api import expect, sync_playwright
 
 from test_channels import CHANNELS, _create, _receiver
-from test_sources import _ACCOUNT, _login
+from test_delivery import _wait_task
+from test_external_sources import _NEW, _report
+from test_sources import _ACCOUNT, _SOURCES, _login
 
 
 _SAMPLE = Path('examples/channels/robot')
@@ -65,6 +69,26 @@ def test_discover_channels(serve, tmp_path, mount):
         assert not client.get(CHANNELS).json()
         client.post(CHANNELS + '/test', json={'channel_id': _create(client, url)}).raise_for_status()
         assert len(received) == 1
+
+
+def test_configured_adapter_failure_keeps_builtin_operational(serve, tmp_path, mount):
+    """已配置扩展下次启动加载失败时，内置实例仍可编辑、测试；坏实例配置原样保留。"""
+    adapter = mount()
+    with _receiver() as (url, received):
+        with serve() as client:
+            _login(client, tmp_path)
+            item = client.post(CHANNELS, json=_form(url) | {'enabled': True}).raise_for_status().json()
+        (adapter / 'adapter.py').write_text("raise RuntimeError('private-fault')")
+        with serve() as client:
+            client.post('/api/login', json=_ACCOUNT).raise_for_status()
+            assert '加载失败' in client.get(_CATALOG).raise_for_status().json()['errors']['robot']
+            config = client.get('/api/admin/config').raise_for_status().json()
+            draft = {'version': config['version'], 'yaml': config['yaml'].replace(url, url + '/unverified')}
+            assert client.put('/api/admin/config', json=draft).status_code == 422
+            channel = _create(client, url)
+            assert item in client.get(CHANNELS).raise_for_status().json()
+            result = client.post(CHANNELS + '/test', json={'channel_id': channel}).raise_for_status().json()
+            assert result['status'] == 'success' and len(received) == 1
 
 
 def test_dynamic_channel_form(serve, tmp_path, mount):
@@ -158,6 +182,72 @@ def test_channel_attempt_isolation(serve, tmp_path, mount):
         records = client.get(CHANNELS + '/tests').raise_for_status()
         assert _TOKEN not in records.text and [item['status'] for item in records.json()] == [
             'success', 'permanent', 'unknown', 'unknown']
+
+
+@pytest.mark.parametrize('move', [False, True])
+def test_external_source_to_queued_channel(serve, tmp_path, mount, move):
+    """两端挂载后仅用通用规则投递，同址轮换取新凭据，换址不改投旧任务。"""
+    adapter = mount()
+    shutil.copytree('examples/sources/build', adapter.parents[1] / 'sources' / 'build')
+    release = Event()
+    with _receiver(release=release) as (old, received), _receiver() as (new, redirected), serve() as client:
+        _login(client, tmp_path)
+        channel = client.post(CHANNELS, json=_form(old) | {'enabled': True}).raise_for_status().json()
+        source = client.post(_SOURCES, json=_NEW | {'enabled': True}).raise_for_status().json()['id']
+        client.put('/api/admin/rules', json=[{
+            'id': 'build-to-robot', 'enabled': True, 'source_id': source, 'event_type': 'build.failed',
+            'channel_ids': [channel['id']],
+        }]).raise_for_status()
+        try:
+            first = _report(client, source).raise_for_status().json()['trace_id']
+            _wait_task(client, first, 'sending')
+            second = _report(client, source, change_id='change-43').raise_for_status().json()['trace_id']
+            before = _wait_task(client, second, 'pending')
+            form = _form(new if move else old)
+            form['settings']['token'] = _TOKEN + '-new'
+            client.put(f"{CHANNELS}/{channel['id']}", json=form | {'enabled': True}).raise_for_status()
+        finally:
+            release.set()
+        sent = _wait_task(client, first, 'success')
+        task = _wait_task(client, second, 'permanent' if move else 'success')
+        path, headers, body = received[0]
+        assert path == '/receive' and headers['X-Robot-Key'] == _TOKEN
+        assert body == {'text': sent['message'], 'notification_id': sent['notification_id'],
+                        'delivery_id': sent['delivery_id']}
+        assert 'build.failed' in body['text']
+        assert sent['attempts'][0]['http_status'] == 202
+        events = client.get('/api/admin/events').raise_for_status()
+        report = next(event for event in events.json() if event['trace_id'] == first)
+        assert report['source_id'] == source and report['rule_results'][0]['rule_id'] == 'build-to-robot'
+        assert task['address'] == old and not redirected and _TOKEN not in str(task) + events.text
+        if move:
+            assert len(received) == 1 and '地址' in task['attempts'][0]['detail']
+        else:
+            assert len(received) == 2 and received[1][1]['X-Robot-Key'] == _TOKEN + '-new'
+            assert received[1][2]['delivery_id'] == before['delivery_id']
+            assert received[1][2]['text'] == before['message']
+
+
+def test_external_retry_uses_same_payload(serve, tmp_path, mount):
+    """接收端首次临时失败只由核心调度重试，第二次发送保持同一任务和消息。"""
+    adapter = mount()
+    shutil.copytree('examples/sources/build', adapter.parents[1] / 'sources' / 'build')
+    codes = iter((503, 202))
+    with _receiver(status=lambda: next(codes)) as (url, received), serve() as client:
+        _login(client, tmp_path)
+        client.put('/api/admin/retry-policy', json={'intervals_seconds': [1]}).raise_for_status()
+        channel = client.post(CHANNELS, json=_form(url) | {'enabled': True}).raise_for_status().json()
+        source = client.post(_SOURCES, json=_NEW | {'enabled': True}).raise_for_status().json()['id']
+        client.put('/api/admin/rules', json=[{
+            'id': 'build-to-robot', 'enabled': True, 'source_id': source, 'event_type': 'build.failed',
+            'channel_ids': [channel['id']],
+        }]).raise_for_status()
+        trace = _report(client, source).raise_for_status().json()['trace_id']
+        task = _wait_task(client, trace, 'success')
+        assert [(a['status'], a['http_status']) for a in task['attempts']] == [('temporary', 503), ('success', 202)]
+        assert len(received) == 2 and received[0][2] == received[1][2]
+        assert received[1][2]['delivery_id'] == task['delivery_id']
+        assert 'private-body' not in str(task) and _TOKEN not in str(task)
 
 
 def test_standalone_channel(tmp_path):

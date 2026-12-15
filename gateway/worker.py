@@ -18,16 +18,16 @@ def process_pending(store: Store, wake: Event) -> None:
 def _run(store: Store, wake: Event, stop: Event, adapters: external_channels.Registry) -> None:
     while not stop.is_set():
         with store.transaction() as db:
-            task = deliveries.claim(db)
+            task, delay = deliveries.claim(db)
         if task is None:
-            # 只在被唤醒后清位；检查停止标记后再清位可能吞掉关闭信号，导致退出一直等待。
-            wake.wait()
+            # 新工作和停止都能提前打断退避；无定时任务时一直等到唤醒。
+            wake.wait(delay)
             wake.clear()
             continue
         # 网络请求不能持有数据库写锁，否则慢接收端会阻塞新事件的确认。
         result = channels.send_once(store, adapters, **task)
         with store.transaction() as db:
-            deliveries.finish(db, task['delivery_id'], result)
+            deliveries.finish(db, task['delivery_id'], result, store)
 
 
 @asynccontextmanager
