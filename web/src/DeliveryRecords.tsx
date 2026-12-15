@@ -6,14 +6,19 @@ import { TraceTimeline } from './TraceTimeline';
 
 type Delivery = {
   trace_id: string; notification_id: string; delivery_id: string; channel_id: string; address: string;
+  target_kind: string | null; target_id: string | null;
   message: string; subject: string | null; status: string; created_at: string; next_retry_at: string | null;
   resend_blocked_reason: string | null; control_mode: string; cancellation_reason: string | null; recovery_status: string | null;
   attempts: { id: number; started_at: string; finished_at: string | null; status: string;
-    detail: string | null; http_status: number | null }[];
+    detail: string | null; http_status: number | null; nwt_result?: {
+      submission: string; request_id: string | null; recipients: { skipped: boolean; submitted: boolean;
+        transport_acknowledged: boolean; has_error: boolean }[];
+    } }[];
 };
 type Scope = { delivery_ids: string[] } | { trace_id: string };
 type Result = { queued: string[]; skipped: { delivery_id: string; reason: string }[] };
 const unavailable: Record<string, string> = {
+  nwt_receipt_check: '请先核对收件侧', transport_acknowledged: '已有传输确认',
   success: '已成功', cancelled: '已取消', pending: '待发送', sending: '发送中',
   retry_scheduled: '等待自动重试', missing: '任务不存在', recovery_hold: '恢复后待核对',
   notification_closed: '通知已关闭', recovery_confirmed: '已完成恢复确认的一次尝试',
@@ -103,7 +108,7 @@ export function DeliveryRecords({ traceId, revision }: { traceId?: string; revis
       {task.recovery_status && <p>备份时：{outcomes[task.recovery_status] || task.recovery_status}。</p>}
       {task.status === 'recovery_hold' && <>
         <p>原机可能已发送，不会自动重发。请按投递标识核对接收端记录。</p>
-        <button className="plain" disabled={busy || !!loadError || task.control_mode === 'closed'} onClick={() => void retryRecovery(task)}>再次尝试此任务</button>
+        <button className="plain" disabled={busy || !!loadError || task.control_mode === 'closed' || task.resend_blocked_reason === 'nwt_receipt_check'} onClick={() => void retryRecovery(task)}>再次尝试此任务</button>
       </>}
       <div className="resend-actions">
         {!traceId && <label className="resend-choice">
@@ -126,7 +131,8 @@ export function DeliveryRecords({ traceId, revision }: { traceId?: string; revis
         <dt>通知标识</dt><dd>{task.notification_id}</dd>
         <dt>投递标识</dt><dd>{task.delivery_id}</dd>
         <dt>渠道实例</dt><dd>{task.channel_id}</dd>
-        <dt>接收地址</dt><dd>{task.address}</dd>
+        <dt>{task.target_kind ? '服务地址' : '接收地址'}</dt><dd>{task.address}</dd>
+        {task.target_kind && <><dt>{task.target_kind === 'group' ? '原始群聊 ID' : '原始用户 ID'}</dt><dd>{task.target_id}</dd></>}
         {task.subject && <><dt>消息主题</dt><dd>{task.subject}</dd></>}
         <dt>消息正文</dt><dd className="delivery-message">{task.message}</dd>
         <dt>创建时间</dt><dd>{new Date(task.created_at).toLocaleString('zh-CN')}</dd>
@@ -134,13 +140,20 @@ export function DeliveryRecords({ traceId, revision }: { traceId?: string; revis
           <dt>下次重试</dt><dd><time dateTime={task.next_retry_at}>{new Date(task.next_retry_at).toLocaleString('zh-CN')}</time></dd>
         </>}
       </dl>
-      {task.attempts.map((attempt, index) => <p key={attempt.id}>
+      {task.attempts.map((attempt, index) => <div key={attempt.id}><p>
         第 {index + 1} 次尝试 · {new Date(attempt.started_at).toLocaleString('zh-CN')}
         {attempt.finished_at && ` 至 ${new Date(attempt.finished_at).toLocaleString('zh-CN')}`}
         {' · '}{outcomes[attempt.status]}
         {attempt.detail && attempt.detail !== outcomes[attempt.status] && ` · ${attempt.detail}`}
         {attempt.http_status && ` · HTTP ${attempt.http_status}`}
-      </p>)}
+      </p>{attempt.nwt_result && <details>
+        <summary>内网通提交详情</summary>
+        <p>提交：{({ none: '未提交', some: '部分提交', all: '全部提交', unknown: '未知' } as Record<string, string>)[attempt.nwt_result.submission]}；实际送达未验证</p>
+        {attempt.nwt_result.request_id && <p>上游请求 ID：{attempt.nwt_result.request_id}</p>}
+        {Array.isArray(attempt.nwt_result.recipients) && attempt.nwt_result.recipients.length > 0 && <ol>{attempt.nwt_result.recipients.map((member, i) =>
+          <li key={i}>{member.skipped ? '已跳过' : member.submitted ? '已提交' : '未提交'}；
+            {member.transport_acknowledged ? '传输已确认' : '传输未确认'}{member.has_error && '；有错误'}</li>)}</ol>}
+      </details>}</div>)}
     </div>)}
   </div>;
 }

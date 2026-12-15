@@ -40,9 +40,14 @@ def _tasks(db, rows):
         mode = delivery_mode(db, row['delivery_id'])
         record['control_mode'] = mode
         record['resend_blocked_reason'] = blocked_reason(
-            row['status'], row['next_retry_at'], row['recovery_status'], mode)
-        record['attempts'] = [dict(attempt) for attempt in db.execute(
+            row['status'], row['next_retry_at'], row['recovery_status'], mode, channel_type=row['channel_type'])
+        attempts = [dict(attempt) for attempt in db.execute(
             'SELECT * FROM attempts WHERE delivery_id=? ORDER BY id', (row['delivery_id'],))]
+        for attempt in attempts:
+            facts = attempt.pop('nwt_result')
+            if facts is not None:
+                attempt['nwt_result'] = json.loads(facts)
+        record['attempts'] = attempts
         records.append(record)
     return records
 

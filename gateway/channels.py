@@ -8,7 +8,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import adapter_settings, external_channels, smtp, webhook
+from . import adapter_settings, external_channels, nwt, nwt_admin, smtp, webhook
 from .config_schema import ConfigError
 from .delivery_result import SendResult
 from .store import Store
@@ -271,8 +271,9 @@ def resolve_address(channel: dict) -> str:
 def send_once(store: Store, adapters: external_channels.Registry, *, channel_id: str,
               address: str, message: str, notification_id: str, delivery_id: str, channel_type: str,
               subject: str | None = None, body: bytes | None = None,
-              body_format: str | None = None) -> SendResult:
-    """按任务固定的渠道类型、地址、正文、可选主题、协议正文快照和标识发送一次，用实例 ID 读取当前凭据。
+              body_format: str | None = None, target_kind: nwt.TargetKind | None = None,
+              target_id: str | None = None) -> SendResult | nwt.SendResult:
+    """按任务固定的渠道类型、地址、正文、可选主题、协议正文或原始内网通目标快照及标识发送一次，用实例 ID 读取当前凭据。
 
     返回供调度器记录的脱敏结果；存储读取异常透传，不在发送期间持锁。
     """
@@ -289,6 +290,10 @@ def send_once(store: Store, adapters: external_channels.Registry, *, channel_id:
                 if not row:
                     return SendResult('permanent', 'SMTP 凭据缺失或未授权此服务器')
                 credentials = (row['username'], row['password'])
+        elif channel_type == 'nwt':
+            token = nwt_admin.read_token(db, channel) if channel['url'] == address else None
+            if not token:
+                return SendResult('permanent', '内网通凭据缺失或未授权原投递地址')
         elif channel_type != 'webhook':
             adapter = adapters.get(channel['type'])
             if not adapter:
@@ -307,6 +312,13 @@ def send_once(store: Store, adapters: external_channels.Registry, *, channel_id:
                     or signature is not None and not _signature_matches(row, address, signature)):
                 # 新端点的新凭据不能被已排队的旧端点取用。
                 return SendResult('permanent', '渠道凭据缺失或未授权此投递地址')
+    if channel_type == 'nwt':
+        if target_kind is None or target_id is None:
+            return SendResult('permanent', '缺少内网通原始目标')
+        try:
+            return nwt.send_once(address=address, token=token, kind=target_kind, target_id=target_id, text=message)
+        except ValueError as exc:
+            return SendResult('permanent', str(exc))
     if channel['type'] == 'smtp':
         return smtp.send_once(channel=channel, address=address, body=message, subject=subject or '事件通知',
                               delivery_id=delivery_id, credentials=credentials)

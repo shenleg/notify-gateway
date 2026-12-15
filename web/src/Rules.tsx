@@ -8,6 +8,7 @@ type Instance = { id: string; name: string; type: string; enabled: boolean; url?
 type PushRule = { template_id?: string; enabled: boolean; source_id: string; repository: string; branch: string; channel_id: string };
 type Person = { id: string; name: string };
 type Target = { kind: 'fixed_person'; person_id: string }
+  | { kind: 'group_chat'; alias: string }
   | { kind: 'dynamic_person'; field: string; include_actor?: boolean };
 type Route = {
   id: string; enabled: boolean; source_id: string; event_type: string;
@@ -21,8 +22,8 @@ const emptyRoute: Route = {
 
 type History = { trace_id: string; type: string; repository?: string; received_at: string };
 
-function OrderedRules({ sources, channels, templates, people, initial, pushRule, history }: {
-  sources: Instance[]; channels: Instance[]; templates: Template[]; people: Person[];
+function OrderedRules({ sources, channels, templates, people, groups, initial, pushRule, history }: {
+  sources: Instance[]; channels: Instance[]; templates: Template[]; people: Person[]; groups: { alias: string }[];
   initial: Route[]; pushRule: PushRule; history: History[];
 }) {
   const sequence = useRef(initial.length);
@@ -109,9 +110,9 @@ function OrderedRules({ sources, channels, templates, people, initial, pushRule,
             </label>)}
             {!choices.length && <p>{channelType === 'smtp' ? '请先配置邮件渠道。' : '请先配置投递渠道。'}</p>}
           </fieldset>
-          {((route.targets?.length ?? 0) > 0 || channels.some(c => c.type === 'smtp' && route.channel_ids.includes(c.id))) &&
+          {((route.targets?.length ?? 0) > 0 || channels.some(c => ['smtp', 'nwt'].includes(c.type) && route.channel_ids.includes(c.id))) &&
             <fieldset className="route-channels">
-              <legend>个人目标</legend>
+              <legend>通知目标</legend>
               {(route.targets ?? []).map((target, i) => {
                 const update = (value: Target) => change({ targets: route.targets?.map((item, j) => i === j ? value : item) });
                 return <div key={i} className="route-fields">
@@ -121,6 +122,12 @@ function OrderedRules({ sources, channels, templates, people, initial, pushRule,
                     {people.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
                     {target.person_id && !people.some(person => person.id === target.person_id) &&
                       <option value={target.person_id}>已缺失的人员</option>}
+                  </select></label> : target.kind === 'group_chat' ? <label>群聊别名<select required value={target.alias}
+                    onChange={e => update({ ...target, alias: e.target.value })}>
+                    <option value="">请选择群聊</option>
+                    {groups.map(group => <option key={group.alias} value={group.alias}>{group.alias}</option>)}
+                    {target.alias && !groups.some(group => group.alias === target.alias) &&
+                      <option value={target.alias}>{target.alias}（缺少映射）</option>}
                   </select></label> : <>
                     <label>动态账号字段<input required value={target.field} placeholder="data.reviewers"
                       onChange={e => update({ ...target, field: e.target.value })} /></label>
@@ -140,6 +147,10 @@ function OrderedRules({ sources, channels, templates, people, initial, pushRule,
                 <button type="button" className="plain" onClick={() => change({
                   targets: [...route.targets ?? [], { kind: 'dynamic_person', field: '', include_actor: false }],
                 })}>添加动态人员</button>
+                {channels.some(c => c.type === 'nwt' && route.channel_ids.includes(c.id)) &&
+                  <button type="button" className="plain" onClick={() => change({
+                    targets: [...route.targets ?? [], { kind: 'group_chat', alias: '' }],
+                  })}>添加群聊目标</button>}
               </div>
             </fieldset>}
           <div className="route-controls">
@@ -175,6 +186,7 @@ export function Rules() {
   const [sources, setSources] = useState<Instance[]>([]);
   const [channels, setChannels] = useState<Instance[]>([]);
   const [routes, setRoutes] = useState<Route[]>();
+  const [groups, setGroups] = useState<{ alias: string }[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
   const [history, setHistory] = useState<History[]>([]);
   const [templates, setTemplates] = useState<Template[]>([]);
@@ -185,11 +197,13 @@ export function Rules() {
   useEffect(() => {
     Promise.all([api<Instance[]>('admin/sources'), api<Instance[]>('admin/channels'), api<PushRule>('admin/rules/push'),
       api<Route[]>(routePath), api<Template[]>('admin/templates'), api<Person[]>('admin/people'),
-      api<History[]>('admin/events')]).then(([sources, channels, rule, routes, templates, people, history]) => {
+      api<History[]>('admin/events'), api<{ alias: string }[]>('admin/group-chats')])
+      .then(([sources, channels, rule, routes, templates, people, history, groups]) => {
         setSources(sources);
         setChannels(channels);
         setTemplates(templates);
         setPeople(people);
+        setGroups(groups);
         setRule(rule);
         setRoutes(routes);
         setHistory(history);
@@ -233,7 +247,7 @@ export function Rules() {
     {saved && <p role="status" className="success">规则已保存</p>}
     {error && <p role="alert">{error}</p>}
   </section>
-  {routes && rule && <OrderedRules sources={sources} channels={channels} templates={templates} people={people}
+  {routes && rule && <OrderedRules sources={sources} channels={channels} templates={templates} people={people} groups={groups}
     initial={routes} pushRule={rule} history={history} />}
   </>;
 }

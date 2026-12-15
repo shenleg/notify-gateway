@@ -14,6 +14,7 @@ const actions: Record<string, string> = {
   'rule.enable': '启用推送规则', 'rule.disable': '停用推送规则', 'rule.update': '修改推送规则',
   'rules.update': '保存路由规则',
   'template.create': '新增消息模板', 'template.update': '修改消息模板',
+  'group_chats.update': '更新群聊通讯录',
   'retry.update': '修改重试策略', 'delivery.resend': '补发投递任务', 'retention.update': '修改历史留存期限',
   'notification_control.close': '关闭通知', 'notification_control.pause': '暂停投递',
   'notification_control.open': '开启通知或恢复投递',
