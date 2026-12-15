@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Request
 
-from . import deliveries, notification_controls, rules
+from . import deliveries, notification_controls
 from .logs import redact
 from .store import Store
 
@@ -46,14 +46,30 @@ def accept(db: sqlite3.Connection, source_id: str, event: dict, sensitive_fields
     return {'trace_id': row['trace_id'], 'duplicate': row['duplicates'] > 0}
 
 
+def _envelope(row):
+    return json.loads(row['envelope']) | {'source_id': row['source_id']}
+
+
+def load_envelope(db: sqlite3.Connection, trace_id: str) -> dict | None:
+    """从调用方事务按 trace_id 取脱敏事件信封，不含原始去重键或旧处理结果。
+
+    供模板预览、规则模拟和正式重放共用；记录不存在返回 None，存储异常透传。
+    """
+    row = db.execute('SELECT source_id, envelope FROM events WHERE trace_id=?', (trace_id,)).fetchone()
+    return _envelope(row) if row else None
+
+
 def process_pending(store: Store) -> None:
     """在 store 中结算待处理事件；无返回值，事务失败透传且保留待处理状态。"""
+    # 处理器使用路由模块；历史读取不依赖路由或模板，避免反向导入时形成环。
+    from . import rules
+
     with store.transaction() as db:
         config = store.read_config()
         rows = db.execute("SELECT * FROM events WHERE status='pending'").fetchall()
         active_closures = notification_controls.closed_scopes(db)
         for row in rows:
-            event = json.loads(row['envelope']) | {'source_id': row['source_id']}
+            event = _envelope(row)
             closed = {tuple(scope) for scope in json.loads(row['closed_scopes'])}
             closed.update(active_closures)
             kind = row['control_event_type'] or event['type']

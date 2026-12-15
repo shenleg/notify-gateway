@@ -1,6 +1,7 @@
 // 共用服务端渲染结果，编辑草稿不覆盖内置模板或触发投递。
 import { useEffect, useState } from 'react';
 import { api } from './api';
+import { TestSend } from './TestSend';
 
 const channels = { webhook: 'Webhook', smtp: '邮件', lan: '内网通' };
 type Channel = keyof typeof channels;
@@ -10,6 +11,7 @@ type Template = Draft & { id: string; name: string; builtin: boolean };
 type History = { trace_id: string; type: string; repository?: string; received_at: string };
 type Preview = { messages: Record<Channel, { body: string; subject?: string }> };
 type Fields = Record<string, unknown>;
+type Instance = { id: string; name: string; type: string; enabled: boolean; url?: string };
 const path = 'admin/templates';
 
 function variables(value: unknown, prefix = ''): [string, string][] {
@@ -19,11 +21,12 @@ function variables(value: unknown, prefix = ''): [string, string][] {
   return [[prefix, typeof value === 'string' ? value : JSON.stringify(value)]];
 }
 
-function PreviewPane({ draft, sample, changeSample, samples, history, library }: {
+function PreviewPane({ draft, sample, changeSample, samples, history, library, instances }: {
   draft: Draft; sample: string; changeSample: (value: string) => void; samples: Record<string, Fields>;
-  history: History[]; library: Template[];
+  history: History[]; library: Template[]; instances: Instance[];
 }) {
-  const [preview, setPreview] = useState<Preview>();
+  const [preview, setPreview] = useState<{ value: Preview; draft: Draft; sample: string }>();
+  const messages = preview?.draft === draft && preview.sample === sample ? preview.value.messages : undefined;
   const [error, setError] = useState('');
   const [historical, setHistorical] = useState<{ trace: string; fields: Fields }>();
   const [historyError, setHistoryError] = useState('');
@@ -47,7 +50,7 @@ function PreviewPane({ draft, sample, changeSample, samples, history, library }:
       try {
         const data = example ? { sample } : { trace_id: sample };
         const result = await api<Preview>(`${path}/preview`, 'POST', { ...data, draft });
-        if (!disposed) setPreview(result);
+        if (!disposed) setPreview({ value: result, draft, sample });
       } catch (err) { if (!disposed) setError((err as Error).message); }
     }, 220);
     return () => { disposed = true; window.clearTimeout(timer); };
@@ -65,12 +68,14 @@ function PreviewPane({ draft, sample, changeSample, samples, history, library }:
     </select></label>
     <div aria-live="polite">
       {error && <p role="alert">{error}</p>}
-      {preview && kinds.map(kind => <div className="template-result" key={kind}>
+      {messages && kinds.map(kind => <div className="template-result" key={kind}>
         <h3>{channels[kind]}</h3>
-        {kind === 'smtp' && <strong>{preview.messages.smtp.subject}</strong>}
-        <div>{preview.messages[kind].body}</div>
+        {kind === 'smtp' && <strong>{messages.smtp.subject}</strong>}
+        <div>{messages[kind].body}</div>
       </div>)}
     </div>
+    {messages && <TestSend instances={instances} path={`${path}/test`}
+      payload={{ draft, ...(example ? { sample } : { trace_id: sample }) }} />}
     <details open><summary>可用字段</summary>
       {historyError && <p role="alert">{historyError}</p>}
       {fields && <dl>{variables(fields).map(([key, value]) => <div key={key}>
@@ -85,6 +90,7 @@ export function Templates() {
   const [library, setLibrary] = useState<Template[]>([]);
   const [samples, setSamples] = useState<Record<string, Fields>>({});
   const [history, setHistory] = useState<History[]>([]);
+  const [instances, setInstances] = useState<Instance[]>([]);
   const [sample, setSample] = useState('gitea-push');
   const [selected, setSelected] = useState<Template>();
   const [draft, setDraft] = useState<Draft>({ body: '' });
@@ -100,11 +106,13 @@ export function Templates() {
     setError('');
   }
   useEffect(() => {
-    Promise.all([api<Template[]>(path), api<typeof samples>(`${path}/samples`), api<History[]>('admin/events')])
-      .then(([items, examples, events]) => {
+    Promise.all([api<Template[]>(path), api<typeof samples>(`${path}/samples`), api<History[]>('admin/events'),
+      api<Instance[]>('admin/channels')])
+      .then(([items, examples, events, channels]) => {
         setLibrary(items);
         setSamples(examples);
         setHistory(events);
+        setInstances(channels);
         open(items[0]);
       }).catch(err => setError(err.message));
   }, []);
@@ -162,6 +170,6 @@ export function Templates() {
         {error && <p role="alert">{error}</p>}
       </form>
     </section>
-    <PreviewPane draft={draft} sample={sample} changeSample={setSample} samples={samples} history={history} library={library} />
+    <PreviewPane draft={draft} sample={sample} changeSample={setSample} samples={samples} history={history} library={library} instances={instances} />
   </div>;
 }

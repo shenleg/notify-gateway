@@ -2,11 +2,12 @@
 
 import sqlite3
 
-from fastapi import APIRouter, Request
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field, JsonValue
 
-from . import conditions, templates
+from . import channels, conditions, events, templates
 from .config_schema import ConfigError
+from .logs import redact
 
 admin = APIRouter(prefix='/rules')
 
@@ -179,6 +180,76 @@ def evaluate(event: dict, config: dict, *, is_closed=None) -> dict:
             break
     summary = '；'.join(f"{r['rule_id']}：{r['reason']}" for r in results)
     return {'status': status, 'reason': summary or '未匹配任何路由规则', 'results': results, 'tasks': tasks}
+
+
+class _PastedEvent(BaseModel, extra='forbid'):
+    source_id: str = Field(pattern=r'\S')
+    type: str = Field(pattern=r'\S')
+    event_id: str = Field(pattern=r'\S')
+    occurred_at: str | None = None
+    actor: str | None = None
+    repository: str | None = None
+    branch: str | None = None
+    data: dict[str, JsonValue] = Field(default_factory=dict)
+
+
+class _Simulation(BaseModel, extra='forbid'):
+    rules: list[Rule]
+    push_rule: PushRule | None = None
+    trace_id: str | None = None
+    event: _PastedEvent | None = None
+
+
+def _simulate(request: Request, form: _Simulation) -> dict:
+    if (form.trace_id is None) == (form.event is None):
+        raise HTTPException(422, '请选择一个历史事件或粘贴事件 JSON')
+    store = request.app.state.store
+    with store.transaction(write=False) as db:
+        config = store.read_config()
+        config['rules'] = [rule.model_dump() for rule in form.rules]
+        if form.push_rule is not None:
+            config['push_rule'] = form.push_rule.model_dump()
+        validate_config(config['rules'])
+        check_bindings(config, db)
+        if form.event is not None:
+            source_id = form.event.source_id
+            source = next((item for item in config['sources'] if item['id'] == source_id), None)
+            if source is None:
+                raise HTTPException(422, '事件 JSON 中的事件源不存在')
+            adapter = request.app.state.source_adapters.get(source['type'])
+            fields = [*config.get('sensitive_fields', []), *(adapter.manifest.sensitive_fields if adapter else ())]
+            envelope = redact(form.event.model_dump(exclude={'source_id'}, exclude_unset=True), fields)
+            event = envelope | {'source_id': source_id}
+        else:
+            event = events.load_envelope(db, form.trace_id)
+            if event is None:
+                raise HTTPException(404, '历史事件不存在')
+    return evaluate(event, config)
+
+
+@admin.post('/simulate')
+def _preview(request: Request, form: _Simulation):
+    plan = _simulate(request, form)
+    store = request.app.state.store
+    with store.transaction() as db:
+        store.audit(db, request.state.actor, 'rules.simulate')
+    return plan
+
+
+class _RuleTest(_Simulation):
+    target_channel_id: str = Field(pattern=r'\S')
+    task_index: int = Field(ge=0, strict=True)
+
+
+@admin.post('/test')
+def _test(request: Request, form: _RuleTest):
+    tasks = _simulate(request, form)['tasks']
+    if form.task_index >= len(tasks):
+        raise HTTPException(422, '没有可测试的消息，请重新模拟')
+    # 只复用模拟正文；正式实例及地址都不能流入测试发送。
+    return channels.send_test(request.app.state.store, target_channel_id=form.target_channel_id,
+                              message=tasks[form.task_index]['message'], actor=request.state.actor,
+                              action='rules.test')
 
 
 @admin.get('/push')
