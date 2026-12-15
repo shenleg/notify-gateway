@@ -27,7 +27,75 @@ const outcomes: Record<string, string> = {
   cancelled: '已取消', recovery_hold: '恢复后待核对',
 };
 
-function Deliveries({ entry }: { entry: RecordEntry }) {
+type ReplayPreview = {
+  preview_token: string; reason: string;
+  tasks: { channel_id: string; address: string; message: string; subject: string | null; potential_duplicate: boolean }[];
+};
+type ReplayRun = { id: string; confirmed_at: string; actor: string; reason: string; delivery_ids: string[] };
+
+function Replay({ entry, onConfirmed }: { entry: RecordEntry; onConfirmed: () => void }) {
+  const [preview, setPreview] = useState<ReplayPreview>();
+  const [runs, setRuns] = useState<ReplayRun[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const path = `admin/events/${encodeURIComponent(entry.trace_id)}/replay`;
+  useEffect(() => {
+    api<ReplayRun[]>(path).then(setRuns).catch(err => setError(err.message));
+  }, [path]);
+  async function start() {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try { setPreview(await api<ReplayPreview>(path + '/preview', 'POST')); }
+    catch (err) { setError((err as Error).message); }
+    finally { setBusy(false); }
+  }
+  async function confirm() {
+    if (!preview || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api<{ delivery_ids: string[] }>(path + '/confirm', 'POST', {
+        preview_token: preview.preview_token,
+      });
+      setPreview(undefined);
+      setNotice(`已创建 ${result.delivery_ids.length} 个新投递任务`);
+      onConfirmed();
+      setRuns(await api<ReplayRun[]>(path));
+    } catch (err) { setError((err as Error).message); }
+    finally { setBusy(false); }
+  }
+  return <>
+    {error && <p role="alert">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
+    {preview ? <section aria-label="重放预览" className="delivery">
+      <h3>重放预览</h3>
+      <p>确认后按当前通知策略创建新任务，不改动原任务。</p>
+      <p>{preview.reason}</p>
+      {preview.tasks.length === 0 && <p>当前策略没有可创建的投递任务。</p>}
+      {preview.tasks.map((task, index) => <dl key={index}>
+        <dt>渠道实例</dt><dd>{task.channel_id}</dd>
+        <dt>接收地址</dt><dd>{task.address}</dd>
+        {task.subject != null && <><dt>消息主题</dt><dd>{task.subject}</dd></>}
+        <dt>消息正文</dt><dd className="delivery-message">{task.message}</dd>
+        {task.potential_duplicate && <><dt>重复提示</dt><dd>可能重复：已有相同渠道、地址和内容的任务。</dd></>}
+      </dl>)}
+      <button type="button" className="plain" disabled={busy} onClick={() => { setPreview(undefined); setError(''); }}>取消预览</button>
+      {' '}<button type="button" disabled={busy || !preview.tasks.length} onClick={() => void confirm()}>确认重放</button>
+    </section> : <button type="button" className="plain" disabled={busy} onClick={() => void start()}>预览重放</button>}
+    {!!runs.length && <section aria-label="重放记录" className="delivery">
+      <h3>重放记录</h3>
+      <ul>{runs.map(run => <li key={run.id}>
+        <div>{new Date(run.confirmed_at).toLocaleString('zh-CN')} · {run.actor}</div>
+        <div>{run.reason}</div>
+        <ul>{run.delivery_ids.map(id => <li key={id}>{id}</li>)}</ul>
+      </li>)}</ul>
+    </section>}
+  </>;
+}
+
+function Deliveries({ entry, revision }: { entry: RecordEntry; revision: number }) {
   const [tasks, setTasks] = useState<Delivery[]>();
   const [error, setError] = useState('');
   const [retrying, setRetrying] = useState(false);
@@ -48,7 +116,7 @@ function Deliveries({ entry }: { entry: RecordEntry }) {
       .then(tasks => { if (!disposed) { setTasks(tasks); setError(''); } })
       .catch(err => { if (!disposed) setError(err.message); });
     return () => { disposed = true; };
-  }, [entry]);
+  }, [entry, revision]);
   if (!tasks) return error ? <p role="alert">{error}</p> : <p>正在加载投递记录…</p>;
   return <>{error && <p role="alert">{error}</p>}{tasks.map(task => <div key={task.delivery_id} className="delivery">
     <h3>投递任务 · {outcomes[task.status] || task.status}</h3>
@@ -76,6 +144,14 @@ function Deliveries({ entry }: { entry: RecordEntry }) {
       {attempt.http_status && ` · HTTP ${attempt.http_status}`}
     </p>)}
   </div>)}</>;
+}
+
+function EventActions({ entry }: { entry: RecordEntry }) {
+  const [revision, setRevision] = useState(0);
+  return <>
+    {entry.status !== 'recovery_hold' && <Replay entry={entry} onConfirmed={() => setRevision(current => current + 1)} />}
+    <Deliveries entry={entry} revision={revision} />
+  </>;
 }
 
 /** 返回事件列表及业务详情，无需参数；管理接口不可用时保留已加载记录并提示。 */
@@ -134,7 +210,7 @@ export function Events() {
             <div>{result.reason}</div>
           </li>)}
         </ol>}
-        {entry.status === 'matched' && expanded[entry.trace_id] && <Deliveries entry={entry} />}
+        {entry.status !== 'pending' && expanded[entry.trace_id] && <EventActions entry={entry} />}
       </details>
     </article>)}
   </section>;

@@ -54,6 +54,12 @@ def load_envelope(db: sqlite3.Connection, trace_id: str) -> dict | None:
     return _envelope(row) if row else None
 
 
+def enqueue_plan(db: sqlite3.Connection, trace_id: str, plan: dict) -> list[str]:
+    """在调用方写事务 db 中为 trace_id 持久化 plan，返回新投递标识；失败时由事务回滚。"""
+    return [deliveries.enqueue(db, trace_id, task['channel_id'], task['address'], task['message'],
+                               subject=task['subject']) for task in plan['tasks']]
+
+
 def process_pending(store: Store) -> None:
     """在 store 中结算待处理事件；无返回值，事务失败透传且保留待处理状态。"""
     # 处理器使用路由模块；历史读取不依赖路由或模板，避免反向导入时形成环。
@@ -66,9 +72,7 @@ def process_pending(store: Store) -> None:
             event = _envelope(row)
             plan = rules.evaluate(event, config)
             # 事件结算与整批任务入库不可拆分，否则两者之间强停会漏发或重复建任务。
-            for task in plan['tasks']:
-                deliveries.enqueue(db, row['trace_id'], task['channel_id'], task['address'],
-                                   task['message'], subject=task['subject'])
+            enqueue_plan(db, row['trace_id'], plan)
             db.execute('UPDATE events SET status=?, reason=?, rule_results=? WHERE trace_id=?',
                        (plan['status'], plan['reason'], json.dumps(plan['results']), row['trace_id']))
 

@@ -75,14 +75,15 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
 
 
 def enqueue(db: sqlite3.Connection, trace_id: str, channel_id: str, address: str, message: str,
-            subject: str | None = None) -> None:
-    """在事件结算事务 db 内为 trace_id 固定实例、地址、正文及可选邮件主题；无返回值，写入错误透传。"""
-    notification_id = uuid4().hex
+            subject: str | None = None) -> str:
+    """在事件结算事务 db 内固定 trace_id 的投递快照，返回新投递标识；写入错误透传。"""
+    notification_id, delivery_id = uuid4().hex, uuid4().hex
     db.execute('INSERT INTO notifications(notification_id,trace_id,target) VALUES (?,?,?)',
                (notification_id, trace_id, address))
     db.execute('''INSERT INTO deliveries(delivery_id,notification_id,channel_id,address,message,subject,created_at)
                   VALUES (?,?,?,?,?,?,?)''',
-               (uuid4().hex, notification_id, channel_id, address, message, subject, datetime.now(UTC).isoformat()))
+               (delivery_id, notification_id, channel_id, address, message, subject, datetime.now(UTC).isoformat()))
+    return delivery_id
 
 
 def claim(db: sqlite3.Connection) -> tuple[dict | None, float | None]:

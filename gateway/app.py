@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, channels, config, deliveries, events, logs, people, rules, sources, templates, worker
+from . import auth, channels, config, deliveries, events, logs, people, replay, rules, sources, templates, worker
 from .adapter_sdk import SourceManifest, discover
 from .config_schema import ConfigError
 from .store import Store
@@ -89,10 +89,12 @@ def create_app() -> FastAPI:
     with store.transaction() as db:
         sources.initialize(db)
         events.initialize(db)
+        replay.initialize(db)
         deliveries.initialize(db, store)
         channels.initialize(db, store.read_config())
     admin.include_router(deliveries.admin)
     admin.include_router(events.admin)
+    admin.include_router(replay.admin)
     hooks.include_router(sources.hooks)
     logs.install(app, [f'外置来源 {folder} · {error}' for folder, error in app.state.source_errors.items()])
     admin.include_router(logs.admin)

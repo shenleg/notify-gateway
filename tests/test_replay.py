@@ -1,0 +1,122 @@
+"""经真实 HTTP、持久存储与受控接收端验证事件重放。"""
+
+import os
+from concurrent.futures import ThreadPoolExecutor
+
+from playwright.sync_api import expect, sync_playwright
+
+from test_channels import _create, _receiver
+from test_delivery import _bind, _DELIVERIES, _MAIN, _wait_task
+from test_rules import _rule, _RULES
+from test_sources import _ACCOUNT, _login, _push, _records
+
+
+def test_confirmed_replay_creates_new_tasks_once(serve, tmp_path):
+    """未匹配事件采用当前规则，确认前不发送；并发确认和重启后重试不重复入队。"""
+    with _receiver() as (url, received):
+        with serve() as client:
+            assert client.post('/api/admin/events/unknown/replay/preview').status_code == 401
+            _login(client, tmp_path)
+            binding = _bind(client, url)
+            trace = _push(client, binding['source_id'], payload=_MAIN).raise_for_status().json()['trace_id']
+            [original] = _records(client)
+            assert original['status'] == 'unmatched'
+            endpoint = f'/api/admin/events/{trace}/replay'
+            client.put(_RULES, json=[_rule(binding)]).raise_for_status()
+
+            preview = client.post(endpoint + '/preview').raise_for_status().json()
+            [planned] = preview['tasks']
+            assert planned['address'] == url
+            assert planned['message'] == 'alice 向 lab/game 的 main 分支推送了代码\n修复启动'
+            assert not planned['potential_duplicate']
+            assert not received and client.get(_DELIVERIES).json() == []
+            assert _records(client) == [original]
+
+            confirmation = {'preview_token': preview['preview_token']}
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                requests = [pool.submit(client.post, endpoint + '/confirm', json=confirmation) for _ in range(2)]
+                responses = [request.result() for request in requests]
+            assert sorted(response.status_code for response in responses) == [202, 409]
+            [accepted] = [response.json() for response in responses if response.is_success]
+            task = _wait_task(client, trace, 'success')
+            assert accepted['delivery_ids'] == [task['delivery_id']]
+            assert accepted['trace_id'] == trace and task['message'] == planned['message']
+            assert len(received) == 1 and received[0][2]['message'] == planned['message']
+            assert _records(client) == [original]
+            [run] = client.get(endpoint).raise_for_status().json()
+            assert run['delivery_ids'] == [task['delivery_id']]
+            assert run['actor'] == _ACCOUNT['username']
+            [audit] = [entry for entry in client.get('/api/admin/audit').json() if entry['action'] == 'events.replay']
+            assert audit['success']
+            repeated = client.post(endpoint + '/preview').raise_for_status().json()
+            assert repeated['tasks'][0]['potential_duplicate']
+            assert _wait_task(client, trace, 'success') == task
+
+        with serve() as client:
+            client.post('/api/login', json=_ACCOUNT).raise_for_status()
+            assert client.post(endpoint + '/confirm', json=confirmation).status_code == 409
+            assert client.get(endpoint).raise_for_status().json() == [run]
+            assert _wait_task(client, trace, 'success') == task and len(received) == 1
+
+
+def test_replay_requires_new_preview_after_policy_changes(serve, tmp_path):
+    """目标变化时旧预览不能发到旧地址或未经确认的新地址。"""
+    with _receiver() as (old_url, old_received), _receiver() as (new_url, new_received), serve() as client:
+        _login(client, tmp_path)
+        binding = _bind(client, old_url)
+        trace = _push(client, binding['source_id'], payload=_MAIN).raise_for_status().json()['trace_id']
+        original = _records(client)
+        endpoint = f'/api/admin/events/{trace}/replay'
+        client.put(_RULES, json=[_rule(binding)]).raise_for_status()
+        old = client.post(endpoint + '/preview').raise_for_status().json()
+        new_channel = _create(client, new_url, name='修复后的目标')
+        client.put(_RULES, json=[_rule(binding, channel_ids=[new_channel])]).raise_for_status()
+        stale = client.post(endpoint + '/confirm', json={'preview_token': old['preview_token']})
+        assert stale.status_code == 409 and '重新预览' in stale.json()['detail']
+        assert not old_received and not new_received
+        assert client.get(_DELIVERIES).json() == [] and client.get(endpoint).json() == []
+        new = client.post(endpoint + '/preview').raise_for_status().json()
+        assert new['tasks'][0]['address'] == new_url
+        client.post(endpoint + '/confirm', json={'preview_token': new['preview_token']}).raise_for_status()
+        assert _wait_task(client, trace, 'success')['address'] == new_url
+        assert not old_received and len(new_received) == 1
+        assert _records(client) == original
+
+
+def test_replay_in_browser(serve, tmp_path):
+    """管理员在原事件下查看重复风险，可取消或确认；原任务和重放任务均可追溯。"""
+    with _receiver() as (url, received), serve() as client, sync_playwright() as playwright:
+        _login(client, tmp_path)
+        binding = _bind(client, url)
+        client.put(_RULES, json=[_rule(binding)]).raise_for_status()
+        trace = _push(client, binding['source_id'], payload=_MAIN).raise_for_status().json()['trace_id']
+        original = _wait_task(client, trace, 'success')
+        browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
+        page = browser.new_page(viewport={'width': 390, 'height': 844})
+        page.goto(str(client.base_url))
+        page.get_by_label('管理员账号').fill(_ACCOUNT['username'])
+        page.get_by_label('密码', exact=True).fill(_ACCOUNT['password'])
+        page.get_by_role('button', name='登录', exact=True).click()
+        page.get_by_role('link', name='事件记录').click()
+        page.get_by_text('查看详情', exact=True).click()
+        start = page.get_by_role('button', name='预览重放')
+        start.click(timeout=3000)
+        panel = page.get_by_role('region', name='重放预览')
+        expect(panel.get_by_text(url, exact=True)).to_be_visible()
+        expect(panel.get_by_text('可能重复', exact=False)).to_be_visible()
+        expect(panel.get_by_text('修复启动', exact=False)).to_be_visible()
+        panel.get_by_role('button', name='取消预览').click()
+        expect(panel).to_have_count(0)
+        assert len(received) == 1 and _wait_task(client, trace, 'success') == original
+        start.click()
+        panel.get_by_role('button', name='确认重放').click()
+        expect(page.get_by_text('已创建 1 个新投递任务')).to_be_visible()
+        expect(page.get_by_role('region', name='重放记录')).to_be_visible()
+        expect(page.get_by_text(original['delivery_id'], exact=True)).to_be_visible()
+        with page.expect_response(lambda response: '/api/admin/deliveries?' in response.url):
+            page.get_by_role('button', name='刷新事件').click()
+        tasks = client.get(_DELIVERIES, params={'trace_id': trace}).raise_for_status().json()
+        assert len(tasks) == 2 and tasks[0] == original
+        expect(page.get_by_text(tasks[1]['delivery_id'], exact=True).first).to_be_visible()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        browser.close()
