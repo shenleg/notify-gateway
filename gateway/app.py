@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import (auth, channels, config, deliveries, events, external_channels, logs, notification_controls,
-               nwt_admin, overview, people, resend, retention, rules, sources, templates, trace, worker)
+               nwt_admin, overview, people, replay, resend, retention, rules, sources, templates, trace, worker)
 from .adapter_sdk import ChannelManifest, SourceManifest, discover
 from .config_schema import ConfigError
 from .store import Store
@@ -115,6 +115,7 @@ def create_app() -> FastAPI:
         sources.initialize(db)
         events.initialize(db)
         notification_controls.initialize(db)
+        replay.initialize(db)
         nwt_admin.initialize(db)
         channels.initialize(db, store)
         deliveries.initialize(db, store)
@@ -122,6 +123,7 @@ def create_app() -> FastAPI:
     admin.include_router(notification_controls.admin)
     admin.include_router(resend.admin)
     admin.include_router(trace.admin)
+    admin.include_router(replay.admin)
     hooks.include_router(sources.hooks)
     logs.install(app, [f'外置来源 {folder} · {error}' for folder, error in app.state.source_errors.items()]
                  + [f'外置渠道 {folder} · {error}' for folder, error in app.state.channel_errors.items()])

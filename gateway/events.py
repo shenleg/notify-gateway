@@ -87,34 +87,50 @@ def load_envelope(db: sqlite3.Connection, trace_id: str) -> dict | None:
     return _envelope(row) if row else None
 
 
-def process_pending(store: Store) -> None:
-    """在 store 中结算待处理事件；无返回值，事务失败透传且保留待处理状态。"""
-    # 处理器使用路由模块；历史读取不依赖路由或模板，避免反向导入时形成环。
+def plan_deliveries(db: sqlite3.Connection, event: dict, config: dict, kind: str,
+                    received_closed: tuple | list = ()) -> dict:
+    """在 db 当前快照中按 config 与关闭范围求值；kind 是可信事件类型，received_closed 是接收时的关闭范围。返回计划，校验或读取异常透传。"""
     from . import rules
 
+    closed = {tuple(scope) for scope in received_closed}
+    closed.update(notification_controls.closed_scopes(db))
+
+    def is_closed(channel_id, rule_id):
+        return notification_controls.matches_closed(closed, source_id=event['source_id'],
+            event_type=kind, channel_id=channel_id, rule_id=rule_id)
+
+    plan = rules.evaluate(event | {'type': kind}, config, is_closed=is_closed)
+    webhook_ids = {task['channel_id'] for task in plan['tasks'] if task['channel_type'] == 'webhook'}
+    # 只锁定正文参数；连接参数和凭据仍由每次发送读取当前配置。
+    plan['body_settings'] = {
+        channel['id']: {key: value for key, value in (channel.get('protocol') or {}).items()
+                        if key in ('body_format', 'body_template')}
+        for channel in config['channels'] if channel['id'] in webhook_ids
+    }
+    return plan
+
+
+def enqueue_plan(db: sqlite3.Connection, trace_id: str, event: dict, kind: str, plan: dict) -> list[str]:
+    """在 db 写事务中为 trace_id 入队 plan，用脱敏 event 渲染正文、用可信 kind 匹配控制范围；返回投递标识，写入失败透传。"""
+    return [deliveries.enqueue(db, trace_id, task['channel_id'], task['address'], task['message'],
+                               subject=task['subject'], channel_type=task['channel_type'],
+                               source_id=event['source_id'], event_type=kind, rule_id=task['rule_id'],
+                               protocol=plan['body_settings'].get(task['channel_id']), event=event)
+            for task in plan['tasks']]
+
+
+def process_pending(store: Store) -> None:
+    """在 store 中结算待处理事件；无返回值，事务失败透传且保留待处理状态。"""
     with store.transaction() as db:
         config = store.read_config()
-        protocols = {channel['id']: channel.get('protocol') or {}
-                     for channel in config['channels'] if channel['type'] == 'webhook'}
         rows = db.execute("SELECT * FROM events WHERE status='pending'").fetchall()
-        active_closures = notification_controls.closed_scopes(db)
         for row in rows:
             envelope = _envelope(row)
-            closed = {tuple(scope) for scope in json.loads(row['closed_scopes'])}
-            closed.update(active_closures)
             kind = row['control_event_type'] or envelope['type']
-            # 原始类型用于匹配控制范围；出站协议模板只读入站时已脱敏的信封。
-            event = envelope | {'type': kind}
-
-            def is_closed(channel_id, rule_id):
-                """判断规则或渠道是否关闭；空渠道仅检查更宽范围。"""
-                return notification_controls.matches_closed(closed, source_id=row['source_id'],
-                    event_type=kind, channel_id=channel_id, rule_id=rule_id)
-
-            plan = rules.evaluate(event, config, is_closed=is_closed)
+            plan = plan_deliveries(db, envelope, config, kind, json.loads(row['closed_scopes']))
             processed_at = datetime.now(UTC).isoformat()
             outcome = plan['status']
-            if outcome == 'unmatched' and any(r['rule_id'] == 'push_rule' and event['type'] == 'gitea.push'
+            if outcome == 'unmatched' and any(r['rule_id'] == 'push_rule' and kind == 'gitea.push'
                                               for r in plan['results']):
                 outcome = 'filtered'
             elif outcome == 'matched' and not plan['tasks']:
@@ -125,11 +141,7 @@ def process_pending(store: Store) -> None:
                 else:
                     outcome = 'channel_unavailable'
             # 事件结算与整批任务入库不可拆分，否则两者之间强停会漏发或重复建任务。
-            for task in plan['tasks']:
-                deliveries.enqueue(db, row['trace_id'], task['channel_id'], task['address'],
-                                   task['message'], subject=task['subject'], channel_type=task['channel_type'],
-                                   source_id=row['source_id'], event_type=kind, rule_id=task['rule_id'],
-                                   protocol=protocols.get(task['channel_id']), event=envelope)
+            enqueue_plan(db, row['trace_id'], envelope, kind, plan)
             db.execute('''UPDATE events SET status=?, reason=?, rule_results=?, processed_at=?, outcome=?
                           WHERE trace_id=?''', (plan['status'], plan['reason'],
                        json.dumps(redact(plan['results'], store.sensitive_fields)), processed_at, outcome, row['trace_id']))

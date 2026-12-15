@@ -99,8 +99,8 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
 
 def enqueue(db: sqlite3.Connection, trace_id: str, channel_id: str, address: str, message: str,
             subject: str | None = None, *, source_id: str, event_type: str, rule_id: str,
-            channel_type: str, protocol: dict | None = None, event: dict | None = None) -> None:
-    """在 db 内为 trace_id 固定渠道、地址、内容、策略归属及可选 Webhook 正文快照；无返回值，写入失败透传。"""
+            channel_type: str, protocol: dict | None = None, event: dict | None = None) -> str:
+    """在 db 内为 trace_id 固定渠道、地址、内容、策略归属及可选 Webhook 正文快照；返回新投递标识，写入失败透传。"""
     notification_id, delivery_id = uuid4().hex, uuid4().hex
     body = body_format = None
     if protocol is not None:
@@ -120,6 +120,7 @@ def enqueue(db: sqlite3.Connection, trace_id: str, channel_id: str, address: str
                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                (delivery_id, notification_id, channel_id, channel_type, address, message, subject,
                 datetime.now(UTC).isoformat(), source_id, event_type, rule_id, body, body_format))
+    return delivery_id
 
 
 def claim(db: sqlite3.Connection) -> tuple[dict | None, float | None]:
