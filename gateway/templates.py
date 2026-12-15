@@ -177,7 +177,7 @@ _SAMPLES = {
         'data': {'pull_request': _PR, 'review': {'content': '可合并'}},
     },
     'gitea-comment': _SAMPLE | {
-        'type': 'gitea.issue_comment', 'event_id': 'comment:sample', 'repository': 'lab/game',
+        'type': 'gitea.issue.comment', 'event_id': 'comment:sample', 'repository': 'lab/game',
         'data': {'comment': {'body': '请核对日志'}},
     },
     'event-summary': _SAMPLE | {'type': 'build.failed', 'event_id': 'build:42', 'data': {'build': 42}},
@@ -195,6 +195,8 @@ for _item in _BUILTINS:
         elif _kind in ('gitea.pull_request.review_approved', 'gitea.pull_request.review_rejected',
                        'gitea.pull_request.review_comment'):
             _data['review'] = {'content': '请核对存档逻辑'}
+        elif _item.get('target_field') == 'data.mentions':
+            _data |= {'comment': {'body': '请 @bob 核对存档'}, 'mentions': ['bob']}
         _SAMPLES[_item['id']] = _SAMPLE | {
             'type': _kind, 'event_id': _kind + ':sample', 'repository': 'lab/game', 'data': _data,
         }

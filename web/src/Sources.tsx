@@ -120,6 +120,7 @@ export function Sources() {
           </> : <>
             <p>在 Gitea 添加原生 Webhook，选择 POST 和 <code>application/json</code>，填写与此实例一致的密钥。</p>
             <p>按需订阅 Push、Pull Request、Pull Request Review Request、Pull Request Review、Issues 或 Issue 指派事件。</p>
+            <p>普通评论请按需订阅 Issue Comment、Pull Request Comment；评审事件不触发普通评论提醒。</p>
             <details>
               <summary>个人提醒的报文限制</summary>
               <p>创建 PR 时的预选名单是快照；评审请求提醒只使用独立的请求事件，撤销不提醒。</p>

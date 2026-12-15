@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import json
+import re
 from collections.abc import Mapping
 from uuid import uuid4
 
@@ -44,6 +45,8 @@ PR_MERGED = 'gitea.pull_request.merged'
 ISSUE_OPENED = 'gitea.issue.opened'
 ISSUE_CLOSED = 'gitea.issue.closed'
 ISSUE_ASSIGNED = 'gitea.issue.assigned'
+ISSUE_COMMENT = 'gitea.issue.comment'
+PR_COMMENT = 'gitea.pull_request.comment'
 REVIEW_REQUESTED = 'gitea.pull_request.review_requested'
 REVIEW_REQUEST_REMOVED = 'gitea.pull_request.review_request_removed'
 REVIEW_APPROVED = 'gitea.pull_request.review_approved'
@@ -174,6 +177,50 @@ def _transition(change: _Change, item: _Item, kind: str, when: str | None, detai
     }
 
 
+class _Comment(BaseModel):
+    id: int = Field(strict=True, gt=0)
+    body: str
+    created_at: str | None = None
+    html_url: str | None = None
+
+
+class _CommentChange(_IssueChange):
+    comment: _Comment
+    is_pull: bool = Field(strict=True)
+    pull_request: _PullRequest | None = None
+
+
+# 使用零宽边界保留相邻提及，禁止从邮箱、路径或 @组织/团队截取一个个人账号。
+_PERSON_MENTION = re.compile(
+    r'''(?<![^\s(\[（【，、；：])@([-A-Za-z0-9_][-.A-Za-z0-9_]*?)(?=$|[\s)\]'），、；：。！？]|[:,;.?!](?=\s|$))'''
+)
+
+
+# 在常见 Markdown 字面片段中，@ 可能只是文档示例或链接地址。用分隔符替换，避免拼接出新提及。
+_COMMENT_LITERAL = re.compile(
+    r'(?ms)^ {0,3}(?P<fence>`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}(?P=fence)[`~]*[ \t]*$|\Z)'
+    r'|(?<!`)(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)'
+    r'|(?m:^ {4}[^\n]+)|<!--.*?(?:-->|\Z)|<[^<>\n]+>|(?<=\])\([^\n)]*\)'
+)
+
+
+def _comment(kind: str, payload: dict) -> dict:
+    change = _CommentChange(**payload)
+    is_pull = kind == 'pull_request_comment'
+    if change.action != 'created' or change.is_pull != is_pull or (change.pull_request is not None) != is_pull:
+        raise HTTPException(422, '不支持此评论操作或评论对象与事件类型不符')
+    comment = change.comment
+    event_type = PR_COMMENT if is_pull else ISSUE_COMMENT
+    mentions = list(dict.fromkeys(_PERSON_MENTION.findall(_COMMENT_LITERAL.sub(' ', comment.body))))
+    # 评论记录 ID 在同一 Gitea 实例内稳定；正文、时间和投递 UUID 不参与去重。
+    return {
+        'event_id': f'{event_type}:{comment.id}', 'type': event_type,
+        'actor': change.sender.login, 'repository': change.repository.full_name,
+        'occurred_at': comment.created_at,
+        'data': change.model_dump() | {'mentions': mentions},
+    }
+
+
 def parse(headers: Mapping[str, str], body: bytes, secret: str) -> dict:
     """按实例 secret 验证原始 body 和协议头，返回业务事件；认证或解析失败抛出 HTTPException。"""
     expected = hmac.digest(secret.encode(), body, 'sha256').hex()
@@ -187,6 +234,8 @@ def parse(headers: Mapping[str, str], body: bytes, secret: str) -> dict:
         payload = json.loads(body)
         if kind in ('issues', 'issue_assign'):
             return _issue(kind, payload)
+        if kind in ('issue_comment', 'pull_request_comment'):
+            return _comment(kind, payload)
         if kind == 'pull_request':
             return _pull_request(payload)
         if kind == _REVIEW_REQUEST or kind in _REVIEW_RESULTS:

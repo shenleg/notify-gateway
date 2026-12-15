@@ -97,7 +97,8 @@ def test_lifecycle_bindings(serve, tmp_path):
         examples = [entry for entry in templates if entry.get('event_type')]
         assert {entry['name'] for entry in examples} == {
             'PR 创建', 'PR 关闭', 'PR 重新打开', 'PR 合并', 'Issue 创建', 'Issue 关闭', 'Issue 指派',
-            '请求评审', '评审批准', '评审要求修改', '评审仅评论', 'Issue 指派个人提醒', 'Issue 关闭个人提醒'}
+            '请求评审', '评审批准', '评审要求修改', '评审仅评论', 'Issue 指派个人提醒', 'Issue 关闭个人提醒',
+            'Issue 评论提及', 'PR 评论提及'}
         assert client.get(_RULES).raise_for_status().json() == []
         source = _create(client)
         channel = _channel(client, url, auth='bearer', token='example-channel')
@@ -119,7 +120,10 @@ def test_lifecycle_bindings(serve, tmp_path):
             preview = client.post(_TEMPLATES + '/preview', json={
                 'sample': template['id'], 'draft': {'body': template['body']},
             }).raise_for_status().json()
-            assert template['name'] in preview['messages']['webhook']['body']
+            if template.get('target_field') == 'data.mentions':
+                assert '请 @bob 核对存档' in preview['messages']['webhook']['body']
+            else:
+                assert template['name'] in preview['messages']['webhook']['body']
         assert not received
 
 
