@@ -144,7 +144,7 @@ def send_once(store: Store, *, channel_id: str, address: str, message: str,
 def _test(request: Request, target: _TestTarget):
     store = request.app.state.store
     channel = _find(store.read_config(), target.channel_id)
-    if not channel or not channel['enabled']:
+    if not channel or channel['type'] != 'webhook' or not channel['enabled']:
         raise HTTPException(422, '请选择已启用的测试目标')
     result = send_once(store, channel_id=target.channel_id, address=channel['url'],
                        message='通知网关测试消息', notification_id=uuid4().hex, delivery_id=uuid4().hex)

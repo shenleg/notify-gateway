@@ -9,3 +9,6 @@
   background: white; color: inherit; border: 1px solid #bcc9d7; border-radius: 7px; }
 .channel-enable input { width: 18px; min-height: 18px; }
 .channels [role=alert] { margin: 14px 0; }
+.nwt-channels .channel-row { flex-wrap: wrap; }
+.nwt-channels textarea { width: 100%; min-height: 88px; padding: 10px; border: 1px solid #bcc9d7;
+  border-radius: 7px; font: inherit; resize: vertical; }

@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, channels, config, deliveries, events, logs, people, rules, sources, worker
+from . import auth, channels, config, deliveries, events, logs, nwt_admin, people, rules, sources, worker
 from .adapter_sdk import SourceManifest, discover
 from .config_schema import ConfigError
 from .store import Store
@@ -36,8 +36,10 @@ def create_app() -> FastAPI:
     store.register_config('sensitive_fields', logs.validate_config)
     store.register_instance('sources', 'gitea', sources.validate_config)
     store.register_instance('channels', 'webhook', channels.validate_config)
+    store.register_instance('channels', 'nwt', nwt_admin.validate_config)
     store.register_config_check(lambda value, db: sources.check_secrets(value, db, app.state.source_adapters))
     store.register_config_check(channels.check_tokens)
+    store.register_config_check(nwt_admin.check_tokens)
     store.register_config_check(rules.check_bindings)
     store.register_config_check(people.check_accounts)
 
@@ -77,6 +79,7 @@ def create_app() -> FastAPI:
     hooks = APIRouter(prefix='/hooks', dependencies=[Depends(auth.require_initialized)])
     admin.include_router(auth.admin)
     admin.include_router(channels.admin)
+    admin.include_router(nwt_admin.admin)
     admin.include_router(config.admin)
     admin.include_router(sources.admin)
     admin.include_router(people.admin)
@@ -85,6 +88,7 @@ def create_app() -> FastAPI:
         sources.initialize(db)
         events.initialize(db)
         deliveries.initialize(db)
+        nwt_admin.initialize(db)
         channels.initialize(db, store.read_config())
     admin.include_router(deliveries.admin)
     admin.include_router(events.admin)

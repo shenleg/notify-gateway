@@ -13,6 +13,8 @@ const actions: Record<string, string> = {
   'source.enable': '启用事件源', 'source.disable': '停用事件源',
   'rule.enable': '启用推送规则', 'rule.disable': '停用推送规则', 'rule.update': '修改推送规则',
   channel_create: '新增渠道', channel_update: '修改渠道', channel_test: '测试发送',
+  'nwt.create': '新增内网通实例', 'nwt.update': '修改内网通实例', 'nwt.rotate_token': '更换内网通令牌',
+  'nwt.health': '检查内网通连接', 'nwt.test_send': '测试内网通发送',
   setup: '初始化网关', login: '登录', logout: '退出', settings: '修改网关名称', log_settings: '修改日志脱敏字段',
 };
 const categories = ['系统日志', '操作日志', '访问日志'];
