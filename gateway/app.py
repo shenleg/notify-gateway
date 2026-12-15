@@ -36,6 +36,7 @@ def create_app() -> FastAPI:
     store.register_config('retry_policy', deliveries.RetryPolicy.model_validate)
     store.register_config('sensitive_fields', logs.validate_config)
     store.register_instance('sources', 'gitea', sources.validate_config)
+    store.register_instance('sources', 'webhook', sources.InboundConfig.model_validate)
     store.register_instance('channels', 'webhook', channels.validate_config)
     store.register_config_check(lambda value, db: sources.check_secrets(value, db, app.state.source_adapters))
     store.register_config_check(channels.check_tokens)
