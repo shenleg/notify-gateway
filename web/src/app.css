@@ -77,3 +77,13 @@ td, th { padding: 12px 6px; border-top: 1px solid #e3e8ef; overflow-wrap: anywhe
   td:first-child { width: 35%; }
   td:last-child { width: 3em; }
 }
+
+.overview-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 20px; }
+.overview-period { margin-bottom: 8px; font-size: 14px; }
+.overview-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0 0 24px; }
+.overview-metrics > div { padding: 16px; border: 1px solid #dee5ed; border-radius: 14px; background: white; }
+.overview-metrics dt { color: #52647a; }
+.overview-metrics dd { margin: 4px 0 0; font-size: clamp(22px, 3vw, 34px); font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; }
+.overview-metrics .overview-note { color: #52647a; font-size: 13px; font-weight: 400; line-height: 1.5; }
+.overview-channels td:last-child { width: auto; }
+@media (max-width: 950px) { .overview-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

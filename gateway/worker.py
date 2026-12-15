@@ -38,6 +38,7 @@ async def lifespan(app: FastAPI):
     stop = Event()
     events.process_pending(store)
     thread = Thread(target=_run, args=(store, wake, stop), name='delivery')
+    app.state.processor = thread
     thread.start()
     try:
         yield

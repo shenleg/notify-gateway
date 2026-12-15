@@ -6,6 +6,7 @@ import { Config } from './Config';
 import { DeliveryRecords } from './DeliveryRecords';
 import { Events } from './Events';
 import { Logs, AuditTable } from './Logs';
+import { Overview } from './Overview';
 import { People } from './People';
 import { Rules } from './Rules';
 import { Sources } from './Sources';
@@ -15,6 +16,7 @@ const pages = [
   { id: 'settings', label: '网关管理', component: Settings },
   { id: 'sources', label: '事件源', component: Sources },
   { id: 'channels', label: '投递渠道', component: Channels },
+  { id: 'overview', label: '概览', component: Overview },
   { id: 'people', label: '人员目录', component: People },
   { id: 'rules', label: '通知规则', component: Rules },
   { id: 'templates', label: '消息模板', component: Templates },

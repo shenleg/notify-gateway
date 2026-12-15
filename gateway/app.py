@@ -2,6 +2,7 @@
 
 import json
 import os
+import sqlite3
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, FastAPI, Request
@@ -10,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, channels, config, deliveries, events, logs, people, resend, rules, sources, templates, worker
+from . import auth, channels, config, deliveries, events, logs, overview, people, resend, rules, sources, templates, worker
 from .adapter_sdk import SourceManifest, discover
 from .config_schema import ConfigError
 from .store import Store
@@ -78,6 +79,18 @@ def create_app() -> FastAPI:
     def live():
         return {'alive': True}
 
+    @app.get('/health/ready')
+    def ready():
+        try:
+            config_state = store.check_ready()
+            storage = 'ok'
+        except (sqlite3.Error, OSError):
+            config_state, storage = 'unknown', 'error'
+        running = app.state.processor.is_alive()
+        ok = running and storage == 'ok' and config_state in ('ok', 'fallback')
+        return JSONResponse({'ready': ok, 'config': config_state, 'storage': storage,
+                             'processor': 'ok' if running else 'stopped'}, status_code=200 if ok else 503)
+
     admin = APIRouter(prefix='/api/admin', dependencies=[Depends(auth.require_admin)])
     hooks = APIRouter(prefix='/hooks', dependencies=[Depends(auth.require_initialized)])
     admin.include_router(auth.admin)
@@ -98,6 +111,8 @@ def create_app() -> FastAPI:
     hooks.include_router(sources.hooks)
     logs.install(app, [f'外置来源 {folder} · {error}' for folder, error in app.state.source_errors.items()])
     admin.include_router(logs.admin)
+
+    admin.include_router(overview.admin)
 
     @admin.get('/settings')
     def settings():

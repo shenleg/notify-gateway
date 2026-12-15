@@ -4,6 +4,8 @@ import hmac
 import json
 import re
 import sys
+import time
+from socket import socket
 from http.cookiejar import CookieJar
 from pathlib import Path
 from urllib.error import HTTPError
@@ -75,3 +77,37 @@ else:
     [event] = call('/api/admin/events')
     assert event['trace_id'] == receipt['trace_id'] and event['data']['build']['owner'] == 'bob'
     print(sys.argv[1], event['type'], event['trace_id'], 'duplicate:', receipt['duplicate'])
+
+assert call('/health/live') == {'alive': True}
+assert call('/health/ready') == {'ready': True, 'config': 'ok', 'storage': 'ok', 'processor': 'ok'}
+if sys.argv[1] == 'recreate':
+    baseline = call('/api/admin/overview')['events']
+    with socket() as endpoint:
+        endpoint.bind(('127.0.0.1', 0))  # 保留不监听的本地端口，令出站连接确定失败。
+        url = f'http://127.0.0.1:{endpoint.getsockname()[1]}/receive'
+        channel = call('/api/admin/channels', {'type': 'webhook', 'name': '断网样例', 'url': url,
+                                              'enabled': True, 'auth': 'none'})
+        secret = 'fictional-container-source'
+        source = call(sources, {'type': 'gitea', 'name': '容器验收', 'secret': secret})
+        call(sources + '/' + source['id'], {'enabled': True}, 'PATCH')
+        call('/api/admin/rules/push', {'enabled': True, 'source_id': source['id'], 'repository': 'lab/game',
+                                     'branch': 'main', 'channel_id': channel['id']}, 'PUT')
+        for count, revision in enumerate(('b', 'c'), start=1):
+            payload = json.dumps({'repository': {'id': 71, 'full_name': 'lab/game'},
+                                  'ref': 'refs/heads/main', 'before': 'a' * 40, 'after': revision * 40,
+                                  'sender': {'login': 'alice'}}).encode()
+            signature = hmac.digest(secret.encode(), payload, 'sha256').hex()
+            push = Request(origin + '/hooks/' + source['id'], payload, {'X-Gitea-Event-Type': 'push',
+                           'X-Gitea-Event': 'push', 'Content-Type': 'application/json', 'X-Gitea-Signature': signature})
+            with browser.open(push, timeout=5) as response:
+                assert response.status == 202
+            deadline = time.monotonic() + 5  # 等待正式尝试落盘，避免把待发误判为渠道异常。
+            while time.monotonic() < deadline:
+                summary = call('/api/admin/overview')
+                if summary['events'] == baseline + count and summary['channels'][0]['status'] == 'error':
+                    break
+                time.sleep(0.05)
+            else:
+                raise AssertionError('未观察到正式投递异常')
+            assert call('/health/ready')['ready']
+        print('断网渠道显示异常；网关保持就绪且继续接收事件')
