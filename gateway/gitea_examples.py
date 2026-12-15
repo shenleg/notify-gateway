@@ -30,4 +30,21 @@ def template_examples() -> list[dict]:
         body += f'\n{{{{ {path}.html_url }}}}{{% endif %}}'
         examples.append({'id': kind.replace('.', '-').replace('_', '-'), 'name': name,
                          'event_type': kind, 'body': body, 'subject': name})
+    return examples + _comment_examples()
+
+
+def _comment_examples() -> list[dict]:
+    examples = []
+    for kind, name, item in [
+        (gitea.ISSUE_COMMENT, 'Issue 评论提及', 'issue'),
+        (gitea.PR_COMMENT, 'PR 评论提及', 'pull_request'),
+    ]:
+        path = f'data.{item}'
+        body = '{{ actor }} 在 {{ repository }} 中提到了你'
+        body += '{% if ' + path + '.number | default("") %}'
+        body += f'\n#{{{{ {path}.number }}}} {{{{ {path}.title }}}}\n{{{{ {path}.html_url }}}}{{% endif %}}'
+        body += '\n\n{{ data.comment.body | default("") }}'
+        examples.append({'id': kind.replace('.', '-').replace('_', '-'), 'name': name,
+                         'event_type': kind, 'body': body, 'subject': name,
+                         'target_field': 'data.mentions', 'channel_type': 'smtp'})
     return examples

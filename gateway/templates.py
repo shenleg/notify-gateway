@@ -189,9 +189,11 @@ for _item in _BUILTINS:
         _object = 'pull_request' if _kind.startswith('gitea.pull_request.') else 'issue'
         _example = {'number': 9, 'title': '修复存档',
                     'html_url': f"https://git.example/lab/game/{'pulls' if _object == 'pull_request' else 'issues'}/9"}
+        _data = {_object: _example, 'author': 'alice', 'assignees': ['bob', 'carol']}
+        if _item.get('target_field') == 'data.mentions':
+            _data |= {'comment': {'body': '请 @bob 核对存档'}, 'mentions': ['bob']}
         _SAMPLES[_item['id']] = _SAMPLE | {
-            'type': _kind, 'event_id': _kind + ':sample', 'repository': 'lab/game',
-            'data': {_object: _example, 'author': 'alice', 'assignees': ['bob', 'carol']},
+            'type': _kind, 'event_id': _kind + ':sample', 'repository': 'lab/game', 'data': _data,
         }
 
 

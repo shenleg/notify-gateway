@@ -94,9 +94,9 @@ def test_lifecycle_bindings(serve, tmp_path):
         assert client.get(_RULES).status_code == 401
         _login(client, tmp_path)
         templates = client.get(_TEMPLATES).raise_for_status().json()
-        examples = [entry for entry in templates if entry.get('event_type')]
-        assert {entry['name'] for entry in examples} == {
-            'PR 创建', 'PR 关闭', 'PR 重新打开', 'PR 合并', 'Issue 创建', 'Issue 关闭', 'Issue 指派'}
+        names = {'PR 创建', 'PR 关闭', 'PR 重新打开', 'PR 合并', 'Issue 创建', 'Issue 关闭', 'Issue 指派'}
+        examples = [entry for entry in templates if entry.get('event_type') and entry['name'] in names]
+        assert {entry['name'] for entry in examples} == names
         assert client.get(_RULES).raise_for_status().json() == []
         source = _create(client)
         channel = _channel(client, url, auth='bearer', token='example-channel')

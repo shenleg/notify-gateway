@@ -1,5 +1,5 @@
 // 从消息模板库选择生命周期示例，填入尚未保存的通用路由规则。
-type Template = { id: string; name: string; event_type?: string };
+type Template = { id: string; name: string; event_type?: string; target_field?: string };
 type Example = Template & { event_type: string };
 
 /** 返回示例选择器；templates 提供可选示例，add 将选中的示例填入规则草稿，不发请求。 */

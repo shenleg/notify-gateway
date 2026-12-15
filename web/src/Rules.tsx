@@ -5,7 +5,7 @@ import { GiteaExamples } from './GiteaExamples';
 import { RuleSimulation } from './RuleSimulation';
 
 type Instance = { id: string; name: string; type: string; enabled: boolean; url?: string };
-type Template = { id: string; name: string; event_type?: string };
+type Template = { id: string; name: string; event_type?: string; channel_type?: string };
 type PushRule = { template_id?: string; enabled: boolean; source_id: string; repository: string; branch: string; channel_id: string };
 type Person = { id: string; name: string };
 type Target = { kind: 'fixed_person'; person_id: string }
@@ -76,10 +76,13 @@ function OrderedRules({ sources, channels, templates, people, initial, pushRule,
         for (let suffix = 2; routes.some(route => route.id === id); suffix++) id = `${example.id}-${suffix}`;
         edit([...routes, { ...emptyRoute, id, event_type: example.event_type, template_id: example.id,
           conditions: JSON.stringify({ field: 'repository', op: 'eq', value: '组织名/仓库名' }, null, 2),
+          ...(example.target_field ? { targets: [{ kind: 'dynamic_person', field: example.target_field }] } : {}),
           key: sequence.current++ }]);
       }} />
       {routes.map((route, index) => {
         const change = (values: Partial<Draft>) => edit(routes.map(item => item.key === route.key ? { ...item, ...values } : item));
+        const channelType = templates.find(t => t.id === route.template_id)?.channel_type;
+        const choices = channels.filter(c => !channelType || c.type === channelType || route.channel_ids.includes(c.id));
         return <fieldset className="route-card" key={route.key} disabled={busy}>
           <legend>第 {index + 1} 条规则</legend>
           <div className="route-fields">
@@ -100,12 +103,12 @@ function OrderedRules({ sources, channels, templates, people, initial, pushRule,
             onChange={e => change({ conditions: e.target.value })} /></label>
           <fieldset className="route-channels">
             <legend>投递渠道实例</legend>
-            {channels.map(c => <label className="rule-enable" key={c.id}>
+            {choices.map(c => <label className="rule-enable" key={c.id}>
               <input type="checkbox" checked={route.channel_ids.includes(c.id)} onChange={e => change({
                 channel_ids: e.target.checked ? [...route.channel_ids, c.id] : route.channel_ids.filter(id => id !== c.id),
               })} />{c.name}{!c.enabled && '（已停用）'}
             </label>)}
-            {!channels.length && <p>请先配置投递渠道。</p>}
+            {!choices.length && <p>{channelType === 'smtp' ? '请先配置邮件渠道。' : '请先配置投递渠道。'}</p>}
           </fieldset>
           {((route.targets?.length ?? 0) > 0 || channels.some(c => c.type === 'smtp' && route.channel_ids.includes(c.id))) &&
             <fieldset className="route-channels">
