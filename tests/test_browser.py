@@ -1,6 +1,12 @@
 """真实 Chromium 验证离线页面、首次接管、配置表单和后台审计。"""
 
+import hashlib
+import io
+import json
 import os
+import re
+from pathlib import Path
+from zipfile import ZipFile
 
 import yaml
 from playwright.sync_api import expect, sync_playwright
@@ -42,4 +48,61 @@ def test_wizard_and_login(serve, tmp_path):
         expect(page.get_by_label('网关名称')).to_have_value('示例研发网关')
         assert password not in page.content() and token not in page.content()
         assert not errors
+        browser.close()
+
+
+def test_admin_browses_and_downloads_matching_development_package(serve, tmp_path):
+    """后台离线浏览发行指南并下载同版本白名单包；匿名不可访问，下载可追溯。"""
+    with serve() as client, sync_playwright() as playwright:
+        base = '/api/admin/development'
+        assert client.get(base).status_code == 401
+        assert client.get(base + '/package').status_code == 401
+        account = {'username': 'developer', 'password': 'fictional-developer-only'}
+        token = (tmp_path / 'credentials/bootstrap').read_text().strip()
+        client.post('/api/setup', json=account | {'token': token}).raise_for_status()
+        client.post('/api/login', json=account).raise_for_status()
+        browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
+        page = browser.new_page(viewport={'width': 390, 'height': 844})
+        origin = str(client.base_url).rstrip('/')
+        requested = []
+        page.on('request', lambda request: requested.append(request.url))
+        page.route('**/*', lambda route: route.continue_() if route.request.url.startswith(origin + '/')
+                   else route.abort())
+        page.goto(origin)
+        page.get_by_label('管理员账号').fill(account['username'])
+        page.get_by_label('密码', exact=True).fill(account['password'])
+        page.get_by_role('button', name='登录', exact=True).click()
+        page.get_by_role('link', name='开发指南').click(timeout=4000)
+        expect(page.get_by_text('# 离线开发与安装', exact=False)).to_be_visible()
+        page.get_by_role('button', name='契约测试').click()
+        expect(page.get_by_text('--network none', exact=False)).to_be_visible()
+        with page.expect_download() as download:
+            page.get_by_role('link', name='下载开发包').click()
+        artifact = download.value
+        content = artifact.path().read_bytes()
+        with ZipFile(io.BytesIO(content)) as archive:
+            manifest = json.loads(archive.read('release.json'))
+            assert re.fullmatch(r'[0-9a-f]{64}', manifest['image_version'])
+            assert manifest['api_version'] == 1
+            assert artifact.suggested_filename == f"notify-gateway-sdk-{manifest['image_version']}.zip"
+            expect(page.get_by_text(manifest['image_version'], exact=True)).to_be_visible()
+            expect(page.get_by_text(hashlib.sha256(content).hexdigest(), exact=True)).to_be_visible()
+            assert set(archive.namelist()) == {
+                'release.json', 'README.md', 'AGENTS.md', 'docs/adapters/contract.md', 'requirements.txt',
+                'gateway/adapter_sdk.py', 'gateway/adapter_contract.py',
+                'examples/sources/build/adapter.py', 'examples/sources/build/manifest.json',
+                'examples/sources/build/contract.json', 'examples/sources/build/sample.json',
+                'examples/channels/robot/adapter.py', 'examples/channels/robot/manifest.json',
+                'examples/channels/robot/contract.json',
+                'templates/source/adapter.py', 'templates/source/manifest.json',
+                'templates/channel/adapter.py', 'templates/channel/manifest.json',
+            }
+            root = Path(__file__).resolve().parents[1]
+            for name in ('requirements.txt', 'gateway/adapter_sdk.py', 'gateway/adapter_contract.py',
+                         'docs/adapters/contract.md'):
+                assert archive.read(name) == (root / name).read_bytes()
+        assert all(url.startswith(origin + '/') for url in requested)
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        assert any(row['path'] == base + '/package' and row['status'] == 200
+                   for row in client.get('/api/admin/logs/access').raise_for_status().json())
         browser.close()

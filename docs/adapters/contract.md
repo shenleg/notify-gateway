@@ -23,7 +23,7 @@
 
 每次只挂载一个候选目录；不要挂载 `/runtime`、其他 Adapter、宿主机套接字或真实凭据。渠道示例仅与同一临时容器内的 `127.0.0.1` 接收端通讯。
 
-如目标镜像已有公开 SDK、尚未内置本工具（例如 #33 的基线镜像），可额外只读挂载 `gateway/adapter_contract.py` 和配套 `gateway/adapter_sdk.py`，分别覆盖容器里的 `/app/gateway/adapter_contract.py` 和 `/app/gateway/adapter_sdk.py`。不需要重建该镜像或挂载整个核心源码目录；两文件必须来自同一版本的开发包。
+配套镜像已内置工具和 SDK；只挂载候选目录，不覆盖镜像内的公开接口或工具。
 
 工具打印通过的用例名，失败时返回 `1` 并报告清单或 `cases[n]`（从 1 开始）的检查位置。参数错误返回 `2`。检查通过不代表已安装，也不验证运行中的实例配置、持久化去重、重试或投递记录；这些在独立的安装联调环境确认。
 
@@ -35,13 +35,13 @@
 - **来源**：每条用例的 `body` 是签名前的原始文本（UTF-8），`headers` 给出虚构头。`expect` 取 `event`（附预期完整 `event` 信封）、`signature`（期望 `PermissionError`）或 `field`（附 `InvalidField.path` 对应的 `field`）。成功样例要覆盖清单示例和声明的规则字段、模板变量；同一事件重投应有不同请求但相同信封，独立变化必须产生不同 `event_id`。改动正文后重新用测试密钥签名。
 - **HTTP 渠道**：`settings.address` 使用 `http://127.0.0.1:{port}/…`，工具填入临时端口；`message`、`notification_id` 和 `delivery_id` 是传给 `send` 的固定输入。`request` 声明预期 `method`（默认 `POST`；另支持 `PUT`、`PATCH`）、`path`、`headers`，以及 `json` 或原样 `body`。用例以 `reply` 指定 HTTP 状态（可附 `reply_headers` 和 `reply_body`）；`null` 表示读到请求后断开，`connection_error: true` 使用不监听的本地端口。每条用例声明预期 `expect` 和可选 `http_status`，覆盖五种 `SendStatus`。非 HTTP 渠道应沿公开 `ChannelRequest` / `SendResult` 接口另写本地协议夹具，本工具的回环接收端不模拟其他协议。
 
-## #34 开发包复用路径
+## 开发包清单
 
-归档保持以下相对路径，无需包含核心应用或测试套件：
+归档保持以下相对路径，不含核心应用、运行数据或依赖二进制：
 
+- `release.json`（镜像发行指纹和接口版本）、`README.md`（离线开发与安装）、`AGENTS.md`（代码助手指引）
 - `docs/adapters/contract.md`（本文）
 - `gateway/adapter_sdk.py`（接口与类型）和 `gateway/adapter_contract.py`（独立命令）
 - `examples/sources/build/`、`examples/channels/robot/`（可运行示例与虚构夹具）
+- `templates/source/`、`templates/channel/`（工程模板，默认拒收或不发送）
 - `requirements.txt`（目标镜像的 Python 依赖锁定清单，用于核对，不用于现场安装）
-
-后台文档浏览、下载入口和完整独立安装验收由 #34 交付。

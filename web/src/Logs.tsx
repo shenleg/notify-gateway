@@ -23,6 +23,7 @@ const actions: Record<string, string> = {
   'nwt.create': '新增内网通实例', 'nwt.update': '修改内网通实例', 'nwt.rotate_token': '更换内网通令牌',
   'nwt.health': '检查内网通连接', 'nwt.test_send': '测试内网通发送',
   setup: '初始化网关', login: '登录', logout: '退出', settings: '修改网关名称', log_settings: '修改日志脱敏字段',
+  'development.download': '下载开发包',
   backup: '创建备份', restore: '恢复备份', 'restore.retry': '确认再次尝试恢复的投递任务',
 };
 const categories = ['系统日志', '操作日志', '访问日志'];

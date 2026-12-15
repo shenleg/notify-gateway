@@ -1,0 +1,1 @@
+{"id":"my-source","name":"我的事件源","version":"0.1.0","api_version":1,"settings":{"signing":{"label":"签名密钥","sensitive":true}},"events":{"sample.changed":"示例变更"},"rule_fields":{},"template_variables":{},"example":{"event_id":"change-1","type":"sample.changed","occurred_at":null,"actor":null,"data":{}}}

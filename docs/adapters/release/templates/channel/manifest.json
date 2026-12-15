@@ -1,0 +1,1 @@
+{"id":"my-channel","name":"我的投递渠道","version":"0.1.0","api_version":1,"settings":{"address":{"label":"接收地址"}},"example":{"text":"虚构通知","notification_id":"n-example","delivery_id":"d-example"}}
