@@ -15,5 +15,6 @@ COPY --from=web /web/dist web/dist
 COPY web/index.html web/
 COPY gateway gateway
 EXPOSE 8080
-HEALTHCHECK --interval=15s --timeout=5s --start-period=10s CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/live',timeout=3)"]
+# 容器健康状态代表可处理事件；存活单独查 /health/live，渠道错误不影响就绪。
+HEALTHCHECK --interval=15s --timeout=5s --start-period=10s CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/ready',timeout=3)"]
 CMD ["python", "-m", "uvicorn", "gateway.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]
