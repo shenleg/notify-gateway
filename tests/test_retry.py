@@ -1,0 +1,214 @@
+"""经真实管理接口、可变响应接收端和进程重启验证自动重试的边界。"""
+
+import os
+import socket
+import time
+from datetime import datetime
+from threading import Event
+
+import yaml
+from playwright.sync_api import expect, sync_playwright
+
+from test_channels import CHANNELS, _create as _channel, _receiver
+from test_delivery import _MAIN, _RULE, _bind, _wait_task
+from test_sources import _ACCOUNT, _login, _push
+
+_POLICY = '/api/admin/retry-policy'
+
+
+def test_retry_policy(serve, tmp_path):
+    """旧配置自动使用五次退避；表单与 YAML 共享校验，空列表显式关闭自动重试。"""
+    with serve() as client:
+        assert client.get(_POLICY).status_code == 401
+        _login(client, tmp_path)
+        assert client.get(_POLICY).raise_for_status().json() == {'intervals_seconds': [10, 30, 60, 300, 900]}
+        path = tmp_path / 'config/gateway.yaml'
+        for intervals in [[1, 2], []]:
+            policy = {'intervals_seconds': intervals}
+            assert client.put(_POLICY, json=policy).raise_for_status().json() == policy
+            assert yaml.safe_load(path.read_text())['retry_policy'] == policy
+            audit = client.get('/api/admin/audit').json()[0]
+            assert audit['action'] == 'retry.update' and audit['success']
+        saved = yaml.safe_load(path.read_text())
+        for invalid in [[0], [-1], [True], [1.5], ['5'], [10**15]]:
+            bad = {'intervals_seconds': invalid}
+            assert client.put(_POLICY, json=bad).status_code == 422
+            path.write_text(yaml.safe_dump(saved | {'retry_policy': bad}))
+            assert 'retry_policy' in client.get('/api/admin/config').json()['error']
+            assert client.get(_POLICY).json() == policy
+        updated = {'intervals_seconds': [2, 4, 8]}
+        path.write_text(yaml.safe_dump(saved | {'retry_policy': updated}))
+        assert client.get(_POLICY).json() == updated
+
+
+def _send(client, home, url, intervals):
+    """用管理会话和宿主目录配置间隔及接收地址，返回规则与首次推送追踪 ID；HTTP 错误透传。"""
+    _login(client, home)
+    client.put(_POLICY, json={'intervals_seconds': intervals}).raise_for_status()
+    rule = _bind(client, url)
+    client.put(_RULE, json=rule).raise_for_status()
+    trace = _push(client, rule['source_id'], payload=_MAIN).raise_for_status().json()['trace_id']
+    return rule, trace
+
+
+def test_retry_original_task_with_rotated_token(serve, tmp_path):
+    """接收端先返回 503，等待时改投另一实例；旧任务仍发原文到原址并使用同址新凭据。"""
+    code = 503
+    with _receiver(lambda: code) as (url, received), _receiver() as (new, other), serve() as client:
+        rule, trace = _send(client, tmp_path, url, [2])
+        waiting = _wait_task(client, trace, 'temporary')
+        due = datetime.fromisoformat(waiting['next_retry_at'])
+        assert (due - datetime.fromisoformat(waiting['attempts'][0]['finished_at'])).total_seconds() == 2
+        client.put(f"{CHANNELS}/{rule['channel_id']}", json={
+            'type': 'webhook', 'url': url, 'name': '研发', 'enabled': True,
+            'auth': 'bearer', 'token': 'fake-rotated'}).raise_for_status()
+        client.put(_RULE, json=rule | {'channel_id': _channel(client, new)}).raise_for_status()
+        code = 202
+        # 另一成功任务应立即处理，不能阻塞在退避等待中，也不应一并重发。
+        later = _push(client, rule['source_id'], payload=_MAIN | {'after': 'c' * 40}).json()['trace_id']
+        success = _wait_task(client, later, 'success')
+        assert datetime.fromisoformat(success['attempts'][0]['started_at']) < due
+        done = _wait_task(client, trace, 'success')
+        assert done['next_retry_at'] is None and done['address'] == url
+        assert [a['http_status'] for a in done['attempts']] == [503, 202]
+        assert datetime.fromisoformat(done['attempts'][1]['started_at']) >= due
+        assert [headers['Authorization'] for _, headers, _ in received] == [
+            'Bearer example-channel', 'Bearer fake-rotated']
+        assert received[0][2] == received[1][2] == {k: done[k] for k in ('delivery_id', 'notification_id', 'message')}
+        assert len(other) == 1 and _wait_task(client, later, 'success') == success
+        assert 'fake-rotated' not in str(done) + (tmp_path / 'config/gateway.yaml').read_text()
+
+
+def test_retry_does_not_forward_token_after_endpoint_change(serve, tmp_path):
+    """同一渠道实例换地址后，原任务不改投，新地址令牌也不得发到原址。"""
+    with _receiver(503) as (old, received), _receiver() as (new, redirected), serve() as client:
+        rule, trace = _send(client, tmp_path, old, [2])
+        waiting = _wait_task(client, trace, 'temporary')
+        client.put(f"{CHANNELS}/{rule['channel_id']}", json={
+            'type': 'webhook', 'url': new, 'name': '迁移后的研发', 'enabled': True,
+            'auth': 'bearer', 'token': 'example-new-site'}).raise_for_status()
+        stopped = _wait_task(client, trace, 'permanent')
+        assert stopped['address'] == old and stopped['delivery_id'] == waiting['delivery_id']
+        assert stopped['next_retry_at'] is None
+        assert stopped['attempts'][0] == waiting['attempts'][0]
+        assert '未授权此投递地址' in stopped['attempts'][1]['detail']
+        assert len(received) == 1 and not redirected
+
+
+def test_crash_in_flight_then_during_backoff(serve, tmp_path):
+    """先强停已收未答的请求，再中断退避；重启不重算到期时间，也不改写未知结果。"""
+    release = Event()
+    responses = iter([None, 202])
+    with _receiver(lambda: next(responses), release=release) as (url, received):
+        with serve(crash=True) as client:
+            _, trace = _send(client, tmp_path, url, [3])
+            _wait_task(client, trace, 'sending')
+            deadline = time.monotonic() + 2  # 先确认接收端确实收到报文，再强停网关。
+            while not received and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert len(received) == 1
+        release.set()
+        with serve(crash=True) as client:
+            client.post('/api/login', json=_ACCOUNT).raise_for_status()
+            waiting = _wait_task(client, trace, 'unknown')
+            assert waiting['next_retry_at'] and '中断' in waiting['attempts'][0]['detail']
+        with serve() as client:
+            client.post('/api/login', json=_ACCOUNT).raise_for_status()
+            assert _wait_task(client, trace, 'unknown') == waiting
+            done = _wait_task(client, trace, 'success')
+            first, second = done['attempts']
+            assert first == waiting['attempts'][0] and first['status'] == 'unknown'
+            assert second['started_at'] >= waiting['next_retry_at'] and second['status'] == 'success'
+            assert len(received) == 2 and received[0][2] == received[1][2]
+
+
+def test_permanent_rejection_does_not_retry(serve, tmp_path):
+    """正式 Webhook 收到 HTTP 400 后即使接收端恢复，也不应进入重试。"""
+    code = 400
+    with _receiver(lambda: code) as (url, received), serve() as client:
+        rule, trace = _send(client, tmp_path, url, [1])
+        rejected = _wait_task(client, trace, 'permanent')
+        assert rejected['next_retry_at'] is None
+        assert [(a['status'], a['http_status']) for a in rejected['attempts']] == [('permanent', 400)]
+        code = 503
+        other = _push(client, rule['source_id'], payload=_MAIN | {'after': 'f' * 40}).raise_for_status().json()['trace_id']
+        _wait_task(client, other, 'temporary')
+        code = 202
+        _wait_task(client, other, 'success')  # 另一个任务完成退避，表明处理器已运行过原任务的假设重试时间。
+        assert _wait_task(client, trace, 'permanent') == rejected
+        assert len(received) == 3 and received[0][2]['delivery_id'] == rejected['delivery_id']
+        assert received[1][2] == received[2][2] != received[0][2]
+
+
+def test_read_timeout_retries_with_same_delivery_id(serve, tmp_path):
+    """已收到报文但超过 HTTP 响应时限时记为未知，重试确认成功仍沿用原投递标识。"""
+    release = Event()
+    responses = iter([None, 202])
+    with _receiver(lambda: next(responses), release=release) as (url, received), serve() as client:
+        try:
+            _, trace = _send(client, tmp_path, url, [2])
+            # 接收端仍未关闭连接，记录必然来自网关的等待超时，不是接收端主动断开。
+            waiting = _wait_task(client, trace, 'unknown', timeout=8)
+            assert len(received) == 1 and waiting['next_retry_at']
+            assert waiting['attempts'][0]['http_status'] is None
+        finally:
+            release.set()
+        done = _wait_task(client, trace, 'success')
+        assert [a['status'] for a in done['attempts']] == ['unknown', 'success']
+        assert [a['http_status'] for a in done['attempts']] == [None, 202]
+        assert len(received) == 2 and received[0][2] == received[1][2]
+
+
+def test_connection_refused_exhausts_schedule(serve, tmp_path):
+    """占用但不监听端口制造连接失败；两次间隔分别相对上次结束计算，耗尽保留真实错误。"""
+    with socket.socket() as sock, serve() as client:
+        sock.bind(('127.0.0.1', 0))
+        _, trace = _send(client, tmp_path, f'http://127.0.0.1:{sock.getsockname()[1]}/receive', [1, 2])
+        waiting = _wait_task(client, trace, 'connection_error')
+        assert waiting['next_retry_at']
+        failed = _wait_task(client, trace, 'failed')
+        assert failed['next_retry_at'] is None
+        attempts = failed['attempts']
+        assert [a['status'] for a in attempts] == ['connection_error'] * 3
+        for previous, current, delay in zip(attempts, attempts[1:], [1, 2]):
+            elapsed = datetime.fromisoformat(current['started_at']) - datetime.fromisoformat(previous['finished_at'])
+            assert elapsed.total_seconds() >= delay
+
+
+def test_retry_policy_and_unknown_in_browser(serve, tmp_path):
+    """后台改策略后，实收无响应的任务展示未知、到期和最终失败，保留两次真实结果。"""
+    with _receiver(None) as (url, received), serve() as client, sync_playwright() as playwright:
+        _login(client, tmp_path)
+        rule = _bind(client, url)
+        client.put(_RULE, json=rule).raise_for_status()
+        browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
+        page = browser.new_page(viewport={'width': 390, 'height': 844})
+        page.goto(str(client.base_url))
+        page.get_by_label('管理员账号').fill(_ACCOUNT['username'])
+        page.get_by_label('密码', exact=True).fill(_ACCOUNT['password'])
+        page.get_by_role('button', name='登录', exact=True).click()
+        field = page.get_by_label('重试间隔')
+        expect(field).to_have_value('10, 30, 60, 300, 900')
+        save = page.get_by_role('button', name='保存重试策略')
+        field.fill('0')
+        save.click()
+        expect(page.get_by_role('alert')).to_contain_text('1–86400 秒')
+        assert client.get(_POLICY).raise_for_status().json()['intervals_seconds'] == [10, 30, 60, 300, 900]
+        field.fill('3')
+        save.click()
+        expect(page.get_by_text('修改重试策略', exact=True)).to_be_visible()
+        assert yaml.safe_load((tmp_path / 'config/gateway.yaml').read_text())['retry_policy']['intervals_seconds'] == [3]
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        trace = _push(client, rule['source_id'], payload=_MAIN).raise_for_status().json()['trace_id']
+        _wait_task(client, trace, 'unknown')
+        page.get_by_role('link', name='事件记录').click()
+        page.get_by_text('查看详情', exact=True).click()
+        expect(page.get_by_text('下次重试', exact=True)).to_be_visible()
+        expect(page.get_by_role('heading', name='投递任务 · 结果未知')).to_be_visible()
+        _wait_task(client, trace, 'failed')
+        page.get_by_role('button', name='刷新事件').click()
+        expect(page.get_by_role('heading', name='投递任务 · 最终失败')).to_be_visible()
+        expect(page.get_by_text('下次重试', exact=True)).to_have_count(0)
+        expect(page.get_by_text('未能确认接收结果')).to_have_count(2)
+        assert len(received) == 2 and received[0][2] == received[1][2]
+        browser.close()

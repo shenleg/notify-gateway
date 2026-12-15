@@ -33,6 +33,7 @@ def create_app() -> FastAPI:
     store.register_config('gateway_name', lambda value: _Settings(gateway_name=value))
     store.register_config('people', people.validate_config)
     store.register_config('push_rule', rules.PushRule.model_validate)
+    store.register_config('retry_policy', deliveries.RetryPolicy.model_validate)
     store.register_config('sensitive_fields', logs.validate_config)
     store.register_instance('sources', 'gitea', sources.validate_config)
     store.register_instance('channels', 'webhook', channels.validate_config)
@@ -84,7 +85,7 @@ def create_app() -> FastAPI:
     with store.transaction() as db:
         sources.initialize(db)
         events.initialize(db)
-        deliveries.initialize(db)
+        deliveries.initialize(db, store)
         channels.initialize(db, store.read_config())
     admin.include_router(deliveries.admin)
     admin.include_router(events.admin)

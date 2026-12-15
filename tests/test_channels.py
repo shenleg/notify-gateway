@@ -25,7 +25,7 @@ def _login(client, home):
 
 @contextmanager
 def _receiver(status=202, redirect=None, release=None):
-    """按状态码和可选重定向应答，可用 release 暂缓响应；提供端点和实收请求，网络异常透传。"""
+    """按固定状态码或回调应答，redirect 指定重定向，release 控制响应；提供地址和实收请求，网络异常透传。"""
     requests = []
 
     class Receiver(BaseHTTPRequestHandler):
@@ -37,9 +37,10 @@ def _receiver(status=202, redirect=None, release=None):
             requests.append((self.path, self.headers, data))
             if release is not None:
                 release.wait(10)  # 超过网关发送超时，让测试决定何时返回确认。
-            if status is None:  # 已收到报文却未回复，不能断言发送失败。
+            code = status() if callable(status) else status
+            if code is None:  # 已收到报文却未回复，不能断言发送失败。
                 return
-            self.send_response(status, 'private-reason')
+            self.send_response(code, 'private-reason')
             if redirect:
                 self.send_header('Location', redirect)
             self.end_headers()

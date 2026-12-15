@@ -107,6 +107,7 @@ def test_no_history_redelivery(serve, tmp_path):
 
             done = send(form['channel_id'], 'b', 'success')
             unknown = send(_channel(client, silent), 'c', 'unknown')
+            assert unknown['next_retry_at']  # 原机的自动重试时间不能带入恢复后的调度。
             try:
                 sending = send(_channel(client, slow), 'd', 'sending')
                 pending = send(form['channel_id'], 'e', 'pending')
@@ -126,6 +127,7 @@ def test_no_history_redelivery(serve, tmp_path):
                 for original in (pending, sending, unknown):
                     held = _wait_task(clone, original['trace_id'], 'recovery_hold')
                     assert held['recovery_status'] == original['status']
+                    assert held['next_retry_at'] is None
                     for key in ('delivery_id', 'address', 'message'):
                         assert held[key] == original[key]
                     if original is sending:
@@ -214,6 +216,34 @@ def test_retry_requires_explicit_selection(serve, tmp_path):
                 (_ACCOUNT['username'], True)]
         assert len(received) == 3 and len(blocked) == 1
         assert received[2][2] == received[1][2]
+
+
+def test_confirmed_recovery_attempt_does_not_restart_automatic_retry(serve, tmp_path):
+    """一次确认只放行一次投递，即使再次暂时失败且原机策略还有重试次数。"""
+    home, snapshot, restored = (tmp_path / name for name in ('live', 'snapshot', 'restored'))
+    with _receiver(503) as (url, received):
+        with serve(home=home) as client:
+            _login(client, home)
+            # 原机的第一次重试延后，若恢复后错误地继续旧策略，第二次很快就会到期。
+            client.put('/api/admin/retry-policy', json={'intervals_seconds': [60, 1]}).raise_for_status()
+            form = _bind(client, url)
+            client.put(_RULE, json=form).raise_for_status()
+            trace = _push(client, form['source_id'], payload=_MAIN).raise_for_status().json()['trace_id']
+            original = _wait_task(client, trace, 'temporary')
+            assert original['next_retry_at'] and len(received) == 1
+            _run('backup', home, snapshot)
+        _run('restore', snapshot, restored)
+        with serve(home=restored) as clone:
+            clone.post('/api/login', json=_ACCOUNT).raise_for_status()
+            assert len(received) == 1
+            clone.post(f"/api/admin/deliveries/{original['delivery_id']}/recovery-retry",
+                       json={'confirm': True}).raise_for_status()
+            outcome = _wait_task(clone, trace, 'temporary')
+            assert outcome['next_retry_at'] is None
+            assert len(outcome['attempts']) == len(received) == 2
+            assert outcome['attempts'][0] == original['attempts'][0]
+            assert outcome['attempts'][1]['http_status'] == 503
+            assert received[0][2] == received[1][2]
 
 
 def test_pending_event_stays_held_after_restore(serve, tmp_path):

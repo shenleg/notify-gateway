@@ -58,8 +58,11 @@ def _hold_history(db: sqlite3.Connection) -> None:
     db.execute("""UPDATE attempts SET status='unknown', finished_at=?,
                   detail='备份恢复：发送中断，可能已发送，请核对接收端记录'
                   WHERE status='sending'""", (datetime.now(UTC).isoformat(),))
-    if 'recovery_status' not in {row['name'] for row in db.execute('PRAGMA table_info(deliveries)')}:
+    columns = {row['name'] for row in db.execute('PRAGMA table_info(deliveries)')}
+    if 'recovery_status' not in columns:
         db.execute('ALTER TABLE deliveries ADD COLUMN recovery_status TEXT')
+    if 'next_retry_at' in columns:
+        db.execute('UPDATE deliveries SET next_retry_at=NULL WHERE next_retry_at IS NOT NULL')
     # 排除不可再发的终态而非枚举调度状态，避免漏掉等待重试、暂停或未来新增的状态。
     db.execute("""UPDATE deliveries SET recovery_status=status, status='recovery_hold'
                   WHERE status NOT IN ('success', 'cancelled', 'recovery_hold')""")
