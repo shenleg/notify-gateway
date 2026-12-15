@@ -1,6 +1,5 @@
 """装配网关的公共入口、受保护的管理接口和事件源接入入口。"""
 
-import json
 import os
 import sqlite3
 from pathlib import Path
@@ -12,8 +11,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import (auth, channels, config, deliveries, development, events, external_channels, logs,
-               notification_controls, nwt_admin, overview, people, resend, retention, rules, sources, targets,
-               templates, trace, worker)
+               notification_controls, nwt_admin, overview, people, replay, resend, retention, rules, sources,
+               targets, templates, trace, worker)
 from .adapter_sdk import ChannelManifest, SourceManifest, discover
 from .config_schema import ConfigError
 from .store import Store
@@ -118,6 +117,7 @@ def create_app() -> FastAPI:
         sources.initialize(db)
         events.initialize(db)
         notification_controls.initialize(db)
+        replay.initialize(db)
         nwt_admin.initialize(db)
         channels.initialize(db, store)
         deliveries.initialize(db, store)
@@ -126,6 +126,7 @@ def create_app() -> FastAPI:
     admin.include_router(notification_controls.admin)
     admin.include_router(resend.admin)
     admin.include_router(trace.admin)
+    admin.include_router(replay.admin)
     hooks.include_router(sources.hooks)
     logs.install(app, [f'外置来源 {folder} · {error}' for folder, error in app.state.source_errors.items()]
                  + [f'外置渠道 {folder} · {error}' for folder, error in app.state.channel_errors.items()])
@@ -146,20 +147,6 @@ def create_app() -> FastAPI:
             store.audit(db, request.state.actor, 'settings')
             store.write_config(config)
         return value
-
-    @admin.get('/audit')
-    def audit():
-        with store.transaction(write=False) as db:
-            # 首屏只展示最近 100 次操作，避免读出完整历史。
-            rows = db.execute('SELECT * FROM audit ORDER BY id DESC LIMIT 100')
-            result = []
-            for row in rows:
-                entry = dict(row) | {'success': bool(row['success'])}
-                details = entry.pop('details')
-                if details is not None:
-                    entry['details'] = json.loads(details)
-                result.append(entry)
-            return result
 
     app.include_router(auth.router)
     app.include_router(admin)

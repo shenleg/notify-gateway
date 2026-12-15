@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
 import { DeliveryRecords } from './DeliveryRecords';
-import { eventOutcome, RecordFilters } from './RecordFilters';
+import { eventOutcome, Highlight, RecordControls, RecordFilters, RecordJson, useRecordList } from './RecordFilters';
 import { TraceTimeline } from './TraceTimeline';
 
 type RecordEntry = {
@@ -16,38 +16,111 @@ type RecordEntry = {
 const ruleOutcomes: Record<string, string> = {
   matched: '已匹配', unmatched: '未匹配', filtered: '已过滤', stopped: '匹配后停止', closed: '已关闭通知',
 };
+type ReplayPreview = {
+  preview_token: string; reason: string;
+  tasks: { channel_id: string; address: string; message: string; subject: string | null; potential_duplicate: boolean;
+    target_kind?: 'user' | 'group'; target_id?: string }[];
+};
+type ReplayRun = { id: string; confirmed_at: string; actor: string; reason: string; delivery_ids: string[] };
 
-/** 返回事件列表及业务详情，无需参数；管理接口不可用时保留已加载记录并提示。 */
-export function Events() {
-  const [entries, setEntries] = useState<RecordEntry[]>([]);
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const [names, setNames] = useState<Record<string, string>>({});
-  const [error, setError] = useState('');
+function Replay({ entry, onConfirmed }: { entry: RecordEntry; onConfirmed: () => void }) {
+  const [preview, setPreview] = useState<ReplayPreview>();
+  const [runs, setRuns] = useState<ReplayRun[]>([]);
   const [busy, setBusy] = useState(false);
-  const [criteria, setCriteria] = useState({ query: '' });
-  const [selected, setSelected] = useState('');
-  async function refresh(query = criteria.query) {
-    setError('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const path = `admin/events/${encodeURIComponent(entry.trace_id)}/replay`;
+  useEffect(() => {
+    api<ReplayRun[]>(path).then(setRuns).catch(err => setError(err.message));
+  }, [path]);
+  async function start() {
     setBusy(true);
+    setError('');
+    setNotice('');
+    try { setPreview(await api<ReplayPreview>(path + '/preview', 'POST')); }
+    catch (err) { setError((err as Error).message); }
+    finally { setBusy(false); }
+  }
+  async function confirm() {
+    if (!preview || busy) return;
+    setBusy(true);
+    setError('');
     try {
-      const sources = await api<{ id: string; name: string }[]>('admin/sources');
-      setNames(Object.fromEntries(sources.map(source => [source.id, source.name])));
-      setEntries(await api<RecordEntry[]>('admin/events?' + query));
+      const result = await api<{ delivery_ids: string[] }>(path + '/confirm', 'POST', {
+        preview_token: preview.preview_token,
+      });
+      setPreview(undefined);
+      setNotice(`已创建 ${result.delivery_ids.length} 个新投递任务`);
+      onConfirmed();
+      setRuns(await api<ReplayRun[]>(path));
     } catch (err) { setError((err as Error).message); }
     finally { setBusy(false); }
   }
-  useEffect(() => { void refresh(criteria.query); }, [criteria]);
+  return <>
+    {error && <p role="alert">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
+    {preview ? <section aria-label="重放预览" className="delivery">
+      <h3>重放预览</h3>
+      <p>确认后按当前通知策略创建新任务，不改动原任务。</p>
+      <p>{preview.reason}</p>
+      {preview.tasks.length === 0 && <p>当前策略没有可创建的投递任务。</p>}
+      {preview.tasks.map((task, index) => <dl key={index}>
+        <dt>渠道实例</dt><dd>{task.channel_id}</dd>
+        <dt>接收地址</dt><dd>{task.address}</dd>
+        {task.target_id != null && <><dt>{task.target_kind === 'group' ? '群聊标识' : '个人账号'}</dt><dd>{task.target_id}</dd></>}
+        {task.subject != null && <><dt>消息主题</dt><dd>{task.subject}</dd></>}
+        <dt>消息正文</dt><dd className="delivery-message">{task.message}</dd>
+        {task.potential_duplicate && <><dt>重复提示</dt><dd>可能重复：已有相同渠道、目标和内容的任务。</dd></>}
+      </dl>)}
+      <button type="button" className="plain" disabled={busy} onClick={() => { setPreview(undefined); setError(''); }}>取消预览</button>
+      {' '}<button type="button" disabled={busy || !preview.tasks.length} onClick={() => void confirm()}>确认重放</button>
+    </section> : <button type="button" className="plain" disabled={busy} onClick={() => void start()}>预览重放</button>}
+    {!!runs.length && <section aria-label="重放记录" className="delivery">
+      <h3>重放记录</h3>
+      <ul>{runs.map(run => <li key={run.id}>
+        <div>{new Date(run.confirmed_at).toLocaleString('zh-CN')} · {run.actor}</div>
+        <div>{run.reason}</div>
+        <ul>{run.delivery_ids.map(id => <li key={id}>{id}</li>)}</ul>
+      </li>)}</ul>
+    </section>}
+  </>;
+}
+
+
+function EventActions({ entry, refresh }: { entry: RecordEntry; refresh: number }) {
+  const [revision, setRevision] = useState(0);
+  const refreshKey = `${entry.status}:${refresh}:${revision}`;
+  return <>
+    {!['pending', 'recovery_hold'].includes(entry.status) && <Replay entry={entry} onConfirmed={() => setRevision(current => current + 1)} />}
+    <DeliveryRecords traceId={entry.trace_id} revision={refreshKey} />
+  </>;
+}
+
+/** 返回事件列表及业务详情，无需参数；管理接口不可用时保留已加载记录并提示。 */
+export function Events() {
+  const list = useRecordList<RecordEntry>('admin/events', { keepRowsOnRefresh: true });
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [names, setNames] = useState<Record<string, string>>({});
+  const [sourceError, setSourceError] = useState('');
+  const [selected, setSelected] = useState('');
+  useEffect(() => {
+    api<{ id: string; name: string }[]>('admin/sources')
+      .then(sources => setNames(Object.fromEntries(sources.map(source => [source.id, source.name]))))
+      .catch(err => setSourceError(err.message));
+  }, []);
+  const error = list.error || sourceError;
   return <section className="events">
-    <RecordFilters onApply={query => { setSelected(''); setCriteria({ query }); }} />
+    <RecordFilters onApply={query => { setSelected(''); list.apply(query); }} />
     <div className="source-heading">
       <h2>最近接收</h2>
-      <button className="plain" onClick={() => void refresh()} disabled={busy}>刷新事件</button>
+      <button className="plain" onClick={list.refresh}>刷新事件</button>
     </div>
+    <RecordControls list={list} />
     {error && <p role="alert">{error}</p>}
-    {!error && !busy && !entries.length && <p>暂无事件</p>}
-    {entries.map(entry => <article key={entry.trace_id}>
+    {!error && list.rows?.length === 0 && <p>暂无事件</p>}
+    {list.rows?.map(entry => <article key={entry.trace_id}>
       <div className="source-heading">
-        <h3>{entry.repository || entry.type}</h3>
+        <h3><Highlight text={entry.repository || entry.type} keyword={list.keyword} /></h3>
         <span>{eventOutcome[entry.outcome ?? entry.status] ?? entry.status}</span>
       </div>
       <div>{names[entry.source_id] || entry.source_id} · {entry.actor || '未知操作人'}{entry.type === 'gitea.push' && (entry.branch || entry.data.ref) && ` · ${entry.branch || entry.data.ref}`}</div>
@@ -55,7 +128,8 @@ export function Events() {
       <button className="plain" onClick={() => setSelected(entry.trace_id)}>查看时间线</button>
       {selected === entry.trace_id && <TraceTimeline path={`admin/events/${encodeURIComponent(selected)}/timeline`}
         onClose={() => setSelected('')} />}
-      <details onToggle={event => {
+      <RecordJson record={entry} keyword={list.keyword} />
+      <details open={!!expanded[entry.trace_id]} onToggle={event => {
         const open = event.currentTarget.open;
         setExpanded(previous => ({ ...previous, [entry.trace_id]: open }));
       }}>
@@ -79,7 +153,7 @@ export function Events() {
             <div>{result.reason}</div>
           </li>)}
         </ol>}
-        {expanded[entry.trace_id] && <DeliveryRecords traceId={entry.trace_id} revision={entry} />}
+        {expanded[entry.trace_id] && <EventActions entry={entry} refresh={list.generation} />}
       </details>
     </article>)}
   </section>;
