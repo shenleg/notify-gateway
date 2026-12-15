@@ -69,9 +69,10 @@ def test_exact_binding(serve, tmp_path):
 _DELIVERIES = '/api/admin/deliveries'
 
 
-def _wait_task(client, trace, status):
-    """通过管理会话等待 trace 唯一任务达到指定状态，返回任务；超时或 HTTP 错误抛出。"""
-    deadline = time.monotonic() + 4  # 在慢接收端的发送超时之前必须能读到在途任务。
+def _wait_task(client, trace, status, *, timeout=4):
+    """等待管理会话中 trace 的唯一任务进入 status，返回任务；超出 timeout 秒或 HTTP 错误时抛出。"""
+    # 默认必须在受控慢接收端的发送超时之前读到在途任务。
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         tasks = client.get(_DELIVERIES, params={'trace_id': trace}).raise_for_status().json()
         if tasks:
