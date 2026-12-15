@@ -173,7 +173,7 @@ _SAMPLES = {
         'data': {'issue': {'title': '启动时缺少提示'}},
     },
     'gitea-review': _SAMPLE | {
-        'type': 'gitea.pull_request_review_approved', 'event_id': 'review:sample', 'repository': 'lab/game',
+        'type': 'gitea.pull_request.review_approved', 'event_id': 'review:sample', 'repository': 'lab/game',
         'data': {'pull_request': _PR, 'review': {'content': '可合并'}},
     },
     'gitea-comment': _SAMPLE | {
@@ -189,9 +189,14 @@ for _item in _BUILTINS:
         _object = 'pull_request' if _kind.startswith('gitea.pull_request.') else 'issue'
         _example = {'number': 9, 'title': '修复存档',
                     'html_url': f"https://git.example/lab/game/{'pulls' if _object == 'pull_request' else 'issues'}/9"}
+        _data = {_object: _example, 'author': 'alice', 'assignees': ['bob', 'carol']}
+        if _item.get('target_field') == 'data.reviewer':
+            _data['reviewer'] = 'bob'
+        elif _kind in ('gitea.pull_request.review_approved', 'gitea.pull_request.review_rejected',
+                       'gitea.pull_request.review_comment'):
+            _data['review'] = {'content': '请核对存档逻辑'}
         _SAMPLES[_item['id']] = _SAMPLE | {
-            'type': _kind, 'event_id': _kind + ':sample', 'repository': 'lab/game',
-            'data': {_object: _example, 'author': 'alice', 'assignees': ['bob', 'carol']},
+            'type': _kind, 'event_id': _kind + ':sample', 'repository': 'lab/game', 'data': _data,
         }
 
 

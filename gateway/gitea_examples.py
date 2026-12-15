@@ -1,22 +1,28 @@
-"""Gitea 生命周期示例的中文名称与正文，供通用模板注册表加载。"""
+"""Gitea 生命周期与个人提醒示例，供通用模板库和规则草稿使用。"""
 
 from . import gitea
 
-EXAMPLES = {
-    gitea.PR_OPENED: 'PR 创建',
-    gitea.PR_CLOSED: 'PR 关闭',
-    gitea.PR_REOPENED: 'PR 重新打开',
-    gitea.PR_MERGED: 'PR 合并',
-    gitea.ISSUE_OPENED: 'Issue 创建',
-    gitea.ISSUE_CLOSED: 'Issue 关闭',
-    gitea.ISSUE_ASSIGNED: 'Issue 指派',
-}
+_EXAMPLES = (
+    (gitea.PR_OPENED, 'PR 创建', None),
+    (gitea.PR_CLOSED, 'PR 关闭', None),
+    (gitea.PR_REOPENED, 'PR 重新打开', None),
+    (gitea.PR_MERGED, 'PR 合并', None),
+    (gitea.ISSUE_OPENED, 'Issue 创建', None),
+    (gitea.ISSUE_CLOSED, 'Issue 关闭', None),
+    (gitea.ISSUE_ASSIGNED, 'Issue 指派', None),
+    (gitea.REVIEW_REQUESTED, '请求评审', 'data.reviewer'),
+    (gitea.REVIEW_APPROVED, '评审批准', 'data.author'),
+    (gitea.REVIEW_REJECTED, '评审要求修改', 'data.author'),
+    (gitea.REVIEW_COMMENT, '评审仅评论', 'data.author'),
+    (gitea.ISSUE_ASSIGNED, 'Issue 指派个人提醒', 'data.assignees'),
+    (gitea.ISSUE_CLOSED, 'Issue 关闭个人提醒', 'data.author'),
+)
 
 
 def template_examples() -> list[dict]:
-    """返回按精确事件类型绑定的只读中文模板定义；不读配置或访问事件源。"""
+    """返回按精确事件类型绑定的中文模板及可选动态目标字段；不读配置或访问事件源。"""
     examples = []
-    for kind, name in EXAMPLES.items():
+    for kind, name, target in _EXAMPLES:
         item = 'pull_request' if kind.startswith('gitea.pull_request.') else 'issue'
         path = f'data.{item}'
         # 整个业务对象可能被脱敏，仍保留事件摘要，不把脱敏字段作为必填模板变量。
@@ -27,7 +33,15 @@ def template_examples() -> list[dict]:
             body += '\n创建人：{{ data.author | default("未提供") }}'
         elif kind == gitea.ISSUE_ASSIGNED:
             body += '\n当前被指派人：{{ data.assignees | join("、") | default("未提供") }}'
+        elif kind == gitea.REVIEW_REQUESTED:
+            body += '\n被请求评审人：{{ data.reviewer | default("未提供") }}'
         body += f'\n{{{{ {path}.html_url }}}}{{% endif %}}'
-        examples.append({'id': kind.replace('.', '-').replace('_', '-'), 'name': name,
-                         'event_type': kind, 'body': body, 'subject': name})
+        if kind in (gitea.REVIEW_APPROVED, gitea.REVIEW_REJECTED, gitea.REVIEW_COMMENT):
+            body += '{% if data.review.content | default("") %}\n{{ data.review.content }}{% endif %}'
+        key = kind.replace('.', '-').replace('_', '-')
+        if target and item == 'issue':
+            # 保留已有群公告示例和规则 ID；个人提醒另有独立模板和主题。
+            key += '-personal'
+        examples.append({'id': key, 'name': name, 'event_type': kind, 'body': body, 'subject': name,
+                         **({'target_field': target} if target else {})})
     return examples

@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 from collections.abc import Mapping
+from uuid import uuid4
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
@@ -43,6 +44,18 @@ PR_MERGED = 'gitea.pull_request.merged'
 ISSUE_OPENED = 'gitea.issue.opened'
 ISSUE_CLOSED = 'gitea.issue.closed'
 ISSUE_ASSIGNED = 'gitea.issue.assigned'
+REVIEW_REQUESTED = 'gitea.pull_request.review_requested'
+REVIEW_REQUEST_REMOVED = 'gitea.pull_request.review_request_removed'
+REVIEW_APPROVED = 'gitea.pull_request.review_approved'
+REVIEW_REJECTED = 'gitea.pull_request.review_rejected'
+REVIEW_COMMENT = 'gitea.pull_request.review_comment'
+
+_REVIEW_RESULTS = {
+    'pull_request_review_approved': REVIEW_APPROVED,
+    'pull_request_review_rejected': REVIEW_REJECTED,
+    'pull_request_review_comment': REVIEW_COMMENT,
+}
+_REVIEW_REQUEST = 'pull_request_review_request'
 
 
 class _Item(BaseModel):
@@ -70,6 +83,19 @@ class _Change(BaseModel):
 
 class _PullChange(_Change):
     pull_request: _PullRequest
+
+
+class _ReviewRequest(_PullChange):
+    requested_reviewer: _Sender
+
+
+class _Review(BaseModel):
+    type: str
+    content: str = ''
+
+
+class _ReviewResult(_PullChange):
+    review: _Review
 
 
 class _Issue(_Item):
@@ -111,6 +137,30 @@ def _pull_request(payload: dict) -> dict:
     raise HTTPException(422, '不支持此 PR 操作或合并状态不明确')
 
 
+def _review_event(exact: str, payload: dict) -> dict:
+    if exact == _REVIEW_REQUEST:
+        change = _ReviewRequest(**payload)
+        if change.action == 'review_requested':
+            kind = REVIEW_REQUESTED
+        elif change.action == 'review_request_removed':
+            kind = REVIEW_REQUEST_REMOVED
+        else:
+            raise HTTPException(422, '不支持此评审请求操作')
+    else:
+        change = _ReviewResult(**payload)
+        if change.action != 'reviewed' or change.review.type != exact:
+            raise HTTPException(422, '评审结果与精确事件类型不一致')
+        kind = _REVIEW_RESULTS[exact]
+
+    data = change.model_dump() | {'author': change.pull_request.user.login}
+    if kind == REVIEW_REQUESTED:
+        data['reviewer'] = change.requested_reviewer.login
+    # 原生评审报文没有变化 ID 或操作时间；PR 快照、同样的正文和会变化的投递 UUID
+    # 都不能标识一次评审。保留每次有效接收，不吞掉独立变化；历史重投也可能再次发送。
+    return {'event_id': f'{kind}:receipt:{uuid4().hex}', 'type': kind, 'actor': change.sender.login,
+            'repository': change.repository.full_name, 'occurred_at': None, 'data': data}
+
+
 def _transition(change: _Change, item: _Item, kind: str, when: str | None, detail=None) -> dict:
     # 创建只发生一次。其余操作缺少变化 ID，尽量区分同一对象的多次状态循环；
     # 同人同秒且业务事实相同的操作与换 UUID 的历史重投无法可靠区分。
@@ -139,6 +189,8 @@ def parse(headers: Mapping[str, str], body: bytes, secret: str) -> dict:
             return _issue(kind, payload)
         if kind == 'pull_request':
             return _pull_request(payload)
+        if kind == _REVIEW_REQUEST or kind in _REVIEW_RESULTS:
+            return _review_event(kind, payload)
         if kind != 'push':
             raise HTTPException(422, '不支持此 Gitea 事件类型')
         push = _Push(**payload)

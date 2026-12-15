@@ -1,11 +1,10 @@
 // 管理首登推送示例与有序路由规则；凭据仍由事件源和投递渠道页面维护。
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
-import { GiteaExamples } from './GiteaExamples';
+import { GiteaExamples, type RuleTemplate as Template } from './GiteaExamples';
 import { RuleSimulation } from './RuleSimulation';
 
 type Instance = { id: string; name: string; type: string; enabled: boolean; url?: string };
-type Template = { id: string; name: string; event_type?: string };
 type PushRule = { template_id?: string; enabled: boolean; source_id: string; repository: string; branch: string; channel_id: string };
 type Person = { id: string; name: string };
 type Target = { kind: 'fixed_person'; person_id: string }
@@ -76,6 +75,7 @@ function OrderedRules({ sources, channels, templates, people, initial, pushRule,
         for (let suffix = 2; routes.some(route => route.id === id); suffix++) id = `${example.id}-${suffix}`;
         edit([...routes, { ...emptyRoute, id, event_type: example.event_type, template_id: example.id,
           conditions: JSON.stringify({ field: 'repository', op: 'eq', value: '组织名/仓库名' }, null, 2),
+          targets: example.target_field ? [{ kind: 'dynamic_person', field: example.target_field, include_actor: false }] : undefined,
           key: sequence.current++ }]);
       }} />
       {routes.map((route, index) => {
