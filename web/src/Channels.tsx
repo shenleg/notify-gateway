@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { AdapterFields, readAdapterSettings, type Manifest } from './AdapterForm';
 import { api } from './api';
+import { NwtChannels } from './NwtChannels';
 
 type Channel = {
   id: string; type: string; name: string; enabled: boolean;
@@ -12,8 +13,21 @@ type TestRecord = {
 };
 const empty: Channel = { id: '', type: 'webhook', name: '', url: '', enabled: false, auth: 'none' };
 
-/** 展示和修改渠道、向显式选定的端点发送测试消息；请求失败时在本页显示原因。 */
+/** 按类型呈现渠道管理界面；无参数，子页面处理请求错误。 */
 export function Channels() {
+  const [kind, setKind] = useState<'webhook' | 'nwt'>('webhook');
+  return <>
+    <div className="log-toolbar">
+      <div role="group" aria-label="渠道类型">
+        <button aria-pressed={kind === 'webhook'} onClick={() => setKind('webhook')}>出站 Webhook 与外置渠道</button>
+        <button aria-pressed={kind === 'nwt'} onClick={() => setKind('nwt')}>内网通</button>
+      </div>
+    </div>
+    {kind === 'nwt' ? <NwtChannels /> : <StandardChannels />}
+  </>;
+}
+
+function StandardChannels() {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [catalog, setCatalog] = useState<{ adapters: Manifest[]; errors: Record<string, string> }>(
     { adapters: [], errors: {} },
@@ -32,7 +46,7 @@ export function Channels() {
     finally { setBusy(false); }
   }
   async function load() {
-    setChannels(await api<Channel[]>('admin/channels'));
+    setChannels((await api<Channel[]>('admin/channels')).filter(item => item.type !== 'nwt'));
     setTests(await api<TestRecord[]>('admin/channels/tests'));
     setCatalog(await api('admin/channels/adapters'));
   }

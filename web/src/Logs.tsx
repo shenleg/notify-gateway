@@ -16,6 +16,8 @@ const actions: Record<string, string> = {
   'template.create': '新增消息模板', 'template.update': '修改消息模板',
   'retry.update': '修改重试策略', 'delivery.resend': '补发投递任务', 'retention.update': '修改历史留存期限',
   channel_create: '新增渠道', channel_update: '修改渠道', channel_test: '测试发送',
+  'nwt.create': '新增内网通实例', 'nwt.update': '修改内网通实例', 'nwt.rotate_token': '更换内网通令牌',
+  'nwt.health': '检查内网通连接', 'nwt.test_send': '测试内网通发送',
   setup: '初始化网关', login: '登录', logout: '退出', settings: '修改网关名称', log_settings: '修改日志脱敏字段',
   backup: '创建备份', restore: '恢复备份', 'restore.retry': '确认再次尝试恢复的投递任务',
 };

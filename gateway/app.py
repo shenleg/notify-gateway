@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import (auth, channels, config, deliveries, events, external_channels, logs, overview,
+from . import (auth, channels, config, deliveries, events, external_channels, logs, nwt_admin, overview,
                people, resend, retention, rules, sources, templates, trace, worker)
 from .adapter_sdk import ChannelManifest, SourceManifest, discover
 from .config_schema import ConfigError
@@ -32,7 +32,7 @@ def create_app() -> FastAPI:
     app.state.source_adapters, app.state.source_errors = discover(
         root / 'sources', SourceManifest, 'parse', sources.BUILTINS)
     app.state.channel_adapters, app.state.channel_errors = discover(
-        root / 'channels', ChannelManifest, 'send', {'webhook'})
+        root / 'channels', ChannelManifest, 'send', {'webhook', 'nwt'})
     for kind in app.state.channel_adapters:
         store.register_instance('channels', kind, external_channels.Config.model_validate)
     store.register_config_check(lambda value, db: external_channels.check(value, db, app.state.channel_adapters))
@@ -49,8 +49,10 @@ def create_app() -> FastAPI:
     store.register_instance('sources', 'gitea', sources.validate_config)
     store.register_instance('sources', 'webhook', sources.InboundConfig.model_validate)
     store.register_instance('channels', 'webhook', channels.validate_config)
+    store.register_instance('channels', 'nwt', nwt_admin.validate_config)
     store.register_config_check(lambda value, db: sources.check_secrets(value, db, app.state.source_adapters))
     store.register_config_check(channels.check_tokens)
+    store.register_config_check(nwt_admin.check_tokens)
     store.register_config_check(rules.check_bindings)
     store.register_config_check(people.check_accounts)
 
@@ -102,6 +104,7 @@ def create_app() -> FastAPI:
     hooks = APIRouter(prefix='/hooks', dependencies=[Depends(auth.require_initialized)])
     admin.include_router(auth.admin)
     admin.include_router(channels.admin)
+    admin.include_router(nwt_admin.admin)
     admin.include_router(config.admin)
     admin.include_router(sources.admin)
     admin.include_router(templates.admin)
@@ -110,6 +113,7 @@ def create_app() -> FastAPI:
     with store.transaction() as db:
         sources.initialize(db)
         events.initialize(db)
+        nwt_admin.initialize(db)
         deliveries.initialize(db, store)
         channels.initialize(db, store.read_config())
     admin.include_router(deliveries.admin)
