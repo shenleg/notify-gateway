@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, channels, config, deliveries, events, logs, people, rules, sources, worker
+from . import auth, channels, config, deliveries, events, logs, people, retention, rules, sources, worker
 from .adapter_sdk import SourceManifest, discover
 from .config_schema import ConfigError
 from .store import Store
@@ -35,6 +35,7 @@ def create_app() -> FastAPI:
     store.register_config('push_rule', rules.PushRule.model_validate)
     store.register_config('retry_policy', deliveries.RetryPolicy.model_validate)
     store.register_config('sensitive_fields', logs.validate_config)
+    store.register_config('retention_days', retention.validate_config)
     store.register_instance('sources', 'gitea', sources.validate_config)
     store.register_instance('channels', 'webhook', channels.validate_config)
     store.register_config_check(lambda value, db: sources.check_secrets(value, db, app.state.source_adapters))
@@ -92,6 +93,7 @@ def create_app() -> FastAPI:
     hooks.include_router(sources.hooks)
     logs.install(app, [f'外置来源 {folder} · {error}' for folder, error in app.state.source_errors.items()])
     admin.include_router(logs.admin)
+    admin.include_router(retention.admin)
 
     @admin.get('/settings')
     def settings():

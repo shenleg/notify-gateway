@@ -142,6 +142,30 @@ def _write_access(home, method, path, status, elapsed, error):
             db.execute('INSERT INTO system(time, level, message) VALUES (?, ?, ?)', (now, 'ERROR', message))
 
 
+def prune_history(home: Path, cutoff: str, business_counts: tuple[int, ...]) -> None:
+    """清理 home 中早于 cutoff 的运行日志并汇总 business_counts；无返回值，存储错误透传。"""
+    with closing(_connect(home)) as db, db:
+        access = db.execute('DELETE FROM access WHERE time < ?', (cutoff,)).rowcount
+        system = db.execute('DELETE FROM system WHERE time < ?', (cutoff,)).rowcount
+        if any((*business_counts, access, system)):
+            attempts, deliveries, notifications, events, audit, tests = business_counts
+            message = (f'历史清理：事件 {events}，通知 {notifications}，投递 {deliveries}，尝试 {attempts}，'
+                       f'操作 {audit}，渠道测试 {tests}，系统日志 {system}，访问日志 {access}')
+            db.execute('INSERT INTO system(time, level, message) VALUES (?, ?, ?)',
+                       (datetime.now(UTC).isoformat(), 'INFO', message))
+
+
+def report_retention_error(home: Path) -> None:
+    """向 home 的运行日志写入不含原始异常的固定诊断；无返回值，存储不可用时改写标准错误。"""
+    message = '历史清理未完成，将重试；请检查存储状态'
+    try:
+        with closing(_connect(home)) as db, db:
+            db.execute('INSERT INTO system(time, level, message) VALUES (?, ?, ?)',
+                       (datetime.now(UTC).isoformat(), 'ERROR', message))
+    except sqlite3.Error:
+        print(message, file=sys.stderr)
+
+
 @admin.get('/access')
 def _access(request: Request):
     with closing(_connect(request.app.state.store.home)) as db:

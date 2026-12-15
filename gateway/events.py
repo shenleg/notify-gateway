@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from datetime import UTC, datetime
+from hashlib import sha256
 from uuid import uuid4
 
 from fastapi import APIRouter, Request
@@ -22,11 +23,32 @@ def initialize(db: sqlite3.Connection) -> None:
         status TEXT NOT NULL DEFAULT 'pending', reason TEXT,
         duplicates INTEGER NOT NULL DEFAULT 0, UNIQUE(source_id, event_id))''')
     db.execute("CREATE INDEX IF NOT EXISTS pending_events ON events(status) WHERE status='pending'")
+    db.execute('CREATE INDEX IF NOT EXISTS event_retention_age ON events(received_at)')
+    db.execute('''CREATE TABLE IF NOT EXISTS event_receipts (
+        source_id TEXT NOT NULL, event_key TEXT NOT NULL, trace_id TEXT NOT NULL,
+        PRIMARY KEY (source_id, event_key))''')
+
+
+def preserve_receipts(db: sqlite3.Connection) -> None:
+    """为 db 中本轮选中的过期事件保留最小去重凭据；无返回值，写入错误透传。"""
+    rows = db.execute('''SELECT source_id, event_id, trace_id FROM events
+                         JOIN expired_traces USING (trace_id)''')
+    # 清理历史不改变接入幂等性；只保留身份摘要和原追踪 ID，不保留业务报文。
+    db.executemany('INSERT INTO event_receipts(source_id, event_key, trace_id) VALUES (?, ?, ?)',
+                   ((row['source_id'], _event_key(row['event_id']), row['trace_id']) for row in rows))
+
+
+def _event_key(event_id: str) -> str:
+    return sha256(event_id.encode()).hexdigest()
 
 
 def accept(db: sqlite3.Connection, source_id: str, event: dict, sensitive_fields: list[str]) -> dict:
     """在 db 事务中登记 source_id 的事件，按 sensitive_fields 脱敏并返回回执；写入失败透传。"""
     # 用原始业务身份去重，只把脱敏后的信封写入处理记录，避免不同事件因字段遮蔽而合并。
+    receipt = db.execute('SELECT trace_id FROM event_receipts WHERE source_id=? AND event_key=?',
+                         (source_id, _event_key(event['event_id']))).fetchone()
+    if receipt:
+        return {'trace_id': receipt['trace_id'], 'duplicate': True}
     envelope = json.dumps(redact(event, sensitive_fields))
     # 重投只增加计数，不替换初次收到的内容、追踪 ID 或处理状态。
     row = db.execute('''INSERT INTO events(trace_id, source_id, event_id, received_at, envelope)
