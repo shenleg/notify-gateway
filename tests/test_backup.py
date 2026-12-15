@@ -197,12 +197,16 @@ def test_retry_requires_explicit_selection(serve, tmp_path):
                 page.get_by_role('link', name='事件记录').click()
                 page.get_by_text('查看详情', exact=True).first.click()
                 action = page.get_by_role('button', name='再次尝试此任务')
-                page.once('dialog', lambda dialog: dialog.dismiss())
+                confirmation = page.get_by_role('alertdialog', name='再次尝试投递？')
                 action.click()
+                expect(confirmation.get_by_role('button', name='取消')).to_be_focused()
+                page.keyboard.press('Escape')
+                expect(confirmation).to_have_count(0)
+                expect(action).to_be_focused()
                 assert not _wait_task(clone, queued, 'recovery_hold')['attempts']
-                page.once('dialog', lambda dialog: dialog.accept())
+                action.click()
                 with page.expect_response(lambda response: response.url.endswith(url)) as confirmed:
-                    action.click()
+                    confirmation.get_by_role('button', name='确认再次尝试').click()
                 assert confirmed.value.status == 202
                 expect(action).to_have_count(0)
                 browser.close()

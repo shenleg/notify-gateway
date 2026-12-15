@@ -118,7 +118,7 @@ def test_resend_from_event_and_delivery_pages(serve, tmp_path):
         event = page.locator('article').filter(has_text=trace)
         code = 202
         event.get_by_role('button', name='补发此事件失败项').click()
-        expect(event.get_by_role('status')).to_contain_text('已安排 1 项补发')
+        expect(event.get_by_role('status').filter(has_text='已安排 1 项补发')).to_be_visible()
         done = _wait_task(client, trace, 'success')
         assert done['attempts'][0] == original['attempts'][0]
         assert received[0][2] == received[1][2]
@@ -136,10 +136,10 @@ def test_resend_from_event_and_delivery_pages(serve, tmp_path):
         for task in failed[:2]:
             page.get_by_role('checkbox', name=f"选择投递任务 {task['delivery_id']}").check()
         page.get_by_role('button', name='补发选中项').click()
-        expect(page.get_by_role('status')).to_contain_text('已安排 2 项补发')
+        expect(page.get_by_role('status').filter(has_text='已安排 2 项补发')).to_be_visible()
         last = page.locator('.delivery').filter(has_text=failed[-1]['delivery_id'])
         last.get_by_role('button', name='补发此任务').click()
-        expect(page.get_by_role('status')).to_contain_text('已安排 1 项补发')
+        expect(page.get_by_role('status').filter(has_text='已安排 1 项补发')).to_be_visible()
         for task in failed:
             assert len(_wait_task(client, task['trace_id'], 'success')['attempts']) == 2
         assert len(received) == 8

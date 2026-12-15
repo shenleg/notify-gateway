@@ -1,0 +1,61 @@
+/* 固定左侧导航和顶部上下文；窄屏改为纵向工作区与横向分组导航。 */
+.admin { @apply grid min-h-dvh grid-cols-[14rem_minmax(0,1fr)]; }
+.skip-link { @apply fixed top-2 left-2 z-50 -translate-y-20 rounded-md bg-surface px-3 py-2 focus:translate-y-0; }
+.sidebar { @apply sticky top-0 flex h-dvh min-h-0 flex-col bg-rail text-white; }
+.brand { @apply flex min-w-0 items-center gap-3 text-base font-semibold leading-tight; overflow-wrap: anywhere; }
+.sidebar .brand { @apply min-h-17 shrink-0 border-b border-white/15 px-4 py-3; }
+.brand-symbol { @apply grid size-9 shrink-0 place-items-center rounded-lg; color: #b8f1ec; background: #244d54; }
+.brand-symbol svg { @apply size-[1.3rem]; }
+.sidebar-nav { @apply min-h-0 flex-1 overflow-auto px-3 pt-3 pb-5; }
+.nav-group + .nav-group { @apply mt-3 border-t border-white/12 pt-2.5; }
+.nav-label { @apply mb-1 px-3 text-xs font-medium text-[#adc3cd]; }
+.nav-link { @apply relative flex min-h-9 items-center gap-2.5 rounded-md px-3 py-1.5 text-sm text-[#dce9ed]; }
+.nav-link svg { @apply size-4 shrink-0 text-[#9eb5c2]; }
+.nav-link:hover { @apply bg-white/9 text-white no-underline; }
+.nav-link[aria-current] { @apply bg-[#254751] font-semibold text-white; }
+.nav-link[aria-current]::before { content: ''; @apply absolute inset-y-2.5 left-0 w-0.5 rounded-full bg-[#91e2da]; }
+.nav-link[aria-current] svg { @apply text-[#91e2da]; }
+.sidebar :focus-visible { outline-color: #91e2da; outline-offset: -2px; }
+.workspace { @apply min-w-0; }
+.topbar {
+  @apply sticky top-0 z-20 flex min-h-17 items-center justify-between gap-3 border-b border-line bg-surface px-7 py-2.5;
+}
+.breadcrumb, .account, .account-name { @apply flex min-w-0 items-center gap-2.5; }
+.breadcrumb { @apply text-muted; }
+.breadcrumb strong { @apply font-semibold text-ink; }
+.breadcrumb i { @apply text-[#738690] not-italic; }
+.account-name { @apply text-muted; overflow-wrap: anywhere; }
+.account-symbol { @apply grid size-8 shrink-0 place-items-center rounded-full bg-canvas text-accent; }
+.account-symbol svg { @apply size-4; }
+.account button { @apply shrink-0; }
+.admin-page { @apply mx-auto max-w-[90rem] px-7 pt-7 pb-10; scroll-margin-top: 5rem; }
+.admin-page h1 { @apply mb-5; }
+.admin-page section { @apply mb-5 min-w-0 rounded-xl border border-line bg-surface p-5; }
+.admin-page section > :last-child, .access section > :last-child { @apply mb-0; }
+.admin-page :is(section, article, button, input, select, textarea, summary, a) { scroll-margin-block: 5rem 1rem; }
+.admin form { @apply flex-row flex-wrap items-end; }
+.admin form > label { @apply flex-1; }
+.access { @apply grid min-h-dvh place-items-center px-4 py-8; }
+.access section { @apply w-full max-w-md rounded-xl border border-line bg-surface p-7; }
+.access .brand { @apply mb-6; }
+.access h1 { @apply mb-4; }
+.access button { @apply w-full; }
+
+@media (max-width: 740px) {
+  .admin { @apply block; }
+  .sidebar { @apply static h-auto; }
+  .sidebar .brand { @apply min-h-13; }
+  .sidebar-nav { @apply flex flex-nowrap gap-2 overflow-x-auto px-3 pt-2 pb-2; }
+  .nav-group { @apply flex shrink-0 items-center gap-0.5; }
+  .nav-group + .nav-group { @apply mt-0 border-t-0 border-l pl-2 pt-0; }
+  .nav-label { @apply hidden; }
+  .nav-link { @apply whitespace-nowrap; }
+  .topbar { @apply min-h-13 px-3 py-1.5; }
+  .admin-page { @apply px-3 pt-5; }
+  .admin-page section { @apply p-3.5; }
+  .account-symbol { @apply hidden; }
+}
+@media (max-width: 530px) {
+  .breadcrumb > span, .breadcrumb > i { @apply hidden; }
+  .admin form { @apply flex-col items-stretch; }
+}

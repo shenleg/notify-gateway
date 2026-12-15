@@ -1,0 +1,3 @@
+/* 发行版本与文档正文。 */
+.development-version dd { @apply mb-2; }
+.development-document { @apply m-0 whitespace-pre-wrap; overflow-wrap: anywhere; }

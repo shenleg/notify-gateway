@@ -9,7 +9,7 @@ from threading import Thread
 import yaml
 from playwright.sync_api import expect, sync_playwright
 
-from gateway.webhook import send_once
+from gateway.delivery.webhook import send_once
 
 
 CHANNELS = '/api/admin/channels'

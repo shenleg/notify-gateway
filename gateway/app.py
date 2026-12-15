@@ -10,12 +10,15 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import (auth, channels, config, deliveries, development, events, external_channels, logs,
-               notification_controls, nwt_admin, overview, people, replay, resend, retention, rules, sources,
-               targets, templates, trace, worker)
+from gateway.delivery import channels, deliveries, external_channels, nwt_admin, resend
+from gateway.ingress import sources
+from gateway.policy import notification_controls, people, rules, targets, templates
+from gateway.processing import events, replay, worker
+from gateway.records import logs, overview, retention, trace
+from gateway.runtime import auth, config, development
+from gateway.runtime.config_schema import ConfigError
+from gateway.runtime.store import Store
 from .adapter_sdk import ChannelManifest, SourceManifest, discover
-from .config_schema import ConfigError
-from .store import Store
 
 
 class _Settings(BaseModel, extra='forbid', str_strip_whitespace=True):

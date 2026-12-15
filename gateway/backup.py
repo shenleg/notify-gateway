@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import mkdtemp
 
-from .store import Store
+from gateway.runtime.store import Store
 
 # 快照不能直接作为运行目录，必须经恢复命令处理会话和历史投递。
 _FILES = {

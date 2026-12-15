@@ -1,0 +1,31 @@
+/* 记录筛选网格与可在窄屏阅读的时间线。 */
+.admin .record-filters { display: grid; margin-bottom: 24px; }
+.record-filter-fields { display: grid; gap: 12px 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
+.record-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.trace-timeline { overflow-wrap: anywhere; }
+.trace-timeline h2 { margin: 0; }
+.trace-timeline ol { padding-inline-start: 22px; }
+.trace-timeline li { margin-block: 12px; padding-inline-start: 4px; }
+.trace-timeline time { color: var(--color-muted); font-size: 13px; }
+.trace-timeline pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.trace-timeline details { margin-top: 12px; }
+.record-address { overflow-wrap: anywhere; }
+
+.record-controls { margin-block: 12px; }
+.record-filter-fields input { min-width: 0; width: 100%; }
+.record-json { min-width: 0; }
+.record-json pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24rem; overflow: auto; }
+.system-stream > div > .record-json { grid-column: 1 / -1; }
+.delivery-heading { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem; }
+.trace-timeline dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .5rem 1rem; }
+.trace-timeline dt { color: var(--color-muted); }
+.trace-timeline dd { margin: 0; white-space: pre-wrap; }
+:is(.events, .delivery-records) dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 20px; font-size: 14px; }
+:is(.events, .delivery-records) dt { color: var(--color-muted); }
+:is(.events, .delivery-records) dd { margin: 0; }
+.delivery-records { overflow-wrap: anywhere; }
+.delivery-records .delivery { margin-top: 16px; border-left: 3px solid var(--color-line); padding-left: 14px; }
+.delivery-records .delivery-message { white-space: pre-wrap; }
+.resend-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.resend-actions .resend-choice { display: flex; align-items: center; flex: none; }
+.resend-choice input { width: 18px; min-height: 18px; }

@@ -81,6 +81,9 @@ def test_timeline_from_both_admin_pages(serve, tmp_path):
         _wait_task(client, trace, 'permanent')
         browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
         page = browser.new_page(viewport={'width': 390, 'height': 844})
+        policy_errors = []
+        page.on('console', lambda message: policy_errors.append(message.text)
+                if 'Content Security Policy' in message.text else None)
         page.goto(str(client.base_url))
         page.get_by_label('管理员账号').fill(_ACCOUNT['username'])
         page.get_by_label('密码', exact=True).fill(_ACCOUNT['password'])
@@ -103,6 +106,11 @@ def test_timeline_from_both_admin_pages(serve, tmp_path):
             expect(section.get_by_text('"secret": "***"', exact=False)).to_be_visible()
             assert 'fictional-raw-secret' not in page.content()
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            expect(page.get_by_role('dialog', name='处理时间线')).to_be_visible()
+            page.keyboard.press('Escape')
+            expect(section).to_have_count(0)
+            expect(page.get_by_role('button', name='查看时间线')).to_be_focused()
+        assert not policy_errors
         browser.close()
 
 
@@ -194,13 +202,19 @@ def test_browser_filters_copies_and_downloads_events(serve, tmp_path):
         assert json.loads(page.evaluate('navigator.clipboard.readText()'))['repository'] == 'lab/Needle'
         assert 'alice' not in page.evaluate('navigator.clipboard.readText()')
         assert 'alice' not in page.content()
+        export_menu = page.get_by_role('button', name='导出记录')
+        export_menu.press('Enter')
+        expect(page.get_by_role('menuitem', name='导出 CSV')).to_be_focused()
+        page.keyboard.press('ArrowDown')
+        expect(page.get_by_role('menuitem', name='导出 JSON')).to_be_focused()
         with page.expect_download() as download:
-            page.get_by_role('link', name='导出 JSON').click()
+            page.keyboard.press('Enter')
         records = json.loads(download.value.path().read_text())
         assert [row['repository'] for row in records] == ['lab/Needle']
         assert 'alice' not in download.value.path().read_text()
+        export_menu.click()
         with page.expect_download() as csv_download:
-            page.get_by_role('link', name='导出 CSV').click()
+            page.get_by_role('menuitem', name='导出 CSV').click()
         csv_text = csv_download.value.path().read_text(encoding='utf-8-sig')
         assert [row['repository'] for row in csv.DictReader(io.StringIO(csv_text))] == ['lab/Needle']
         assert 'alice' not in csv_text

@@ -51,6 +51,36 @@ def test_wizard_and_login(serve, tmp_path):
         browser.close()
 
 
+def test_workspace_keeps_hash_navigation_and_list_feedback(serve, tmp_path):
+    """窄屏深链与返回保留当前位置；请求发出后先加载，再显示真实空列表。"""
+    with serve() as client, sync_playwright() as playwright:
+        account = {'username': 'operator', 'password': 'fictional-operator-only'}
+        token = (tmp_path / 'credentials/bootstrap').read_text().strip()
+        client.post('/api/setup', json=account | {'token': token}).raise_for_status()
+        client.post('/api/login', json=account).raise_for_status()
+        browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
+        page = browser.new_page(viewport={'width': 390, 'height': 844})
+        origin = str(client.base_url).rstrip('/')
+        page.context.add_cookies([{'name': 'session', 'value': client.cookies['session'], 'url': origin}])
+        pending = []
+        page.route('**/api/admin/events?*', pending.append, times=1)
+        page.goto(origin + '/#config')
+        nav = page.get_by_role('navigation', name='后台导航')
+        config = nav.get_by_role('link', name='配置管理')
+        expect(config).to_have_attribute('aria-current', 'page')
+        expect(config).to_be_in_viewport(ratio=1)
+        nav.get_by_role('link', name='事件记录', exact=True).click()
+        expect(page.get_by_text('正在加载事件记录…', exact=True)).to_be_visible()
+        expect(page.get_by_text('暂无事件', exact=True)).to_have_count(0)
+        pending[0].continue_()
+        expect(page.get_by_text('暂无事件', exact=True)).to_be_visible()
+        page.go_back()
+        expect(page.get_by_role('heading', name='配置管理', exact=True)).to_be_visible()
+        expect(config).to_be_in_viewport(ratio=1)
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        browser.close()
+
+
 def test_admin_browses_and_downloads_matching_development_package(serve, tmp_path):
     """后台离线浏览发行指南并下载同版本白名单包；匿名不可访问，下载可追溯。"""
     with serve() as client, sync_playwright() as playwright:

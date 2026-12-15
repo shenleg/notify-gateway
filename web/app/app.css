@@ -1,0 +1,30 @@
+/* Tailwind 样式入口：显式扫描前端三层，不将测试或镜像运行目录纳入构建。 */
+@import "tailwindcss" source(none);
+@import '../shared/styles/base.css' layer(components);
+@import './workspace.css' layer(components);
+@import '../features/channels/channels.css' layer(components);
+@import '../features/directory/people.css' layer(components);
+@import '../features/sources/sources.css' layer(components);
+@import '../features/records/trace.css' layer(components);
+@import '../features/policies/templates.css' layer(components);
+@import '../features/overview/overview.css' layer(components);
+@import '../features/logs/logs.css' layer(components);
+@import '../features/configuration/configuration.css' layer(components);
+@import '../features/development/development.css' layer(components);
+@import '../features/settings/settings.css' layer(components);
+@import '../features/policies/rules.css' layer(components);
+@source './';
+@source '../features';
+@source '../shared';
+
+@theme {
+  --font-sans: "Aptos", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+  --color-canvas: #f1f5f7;
+  --color-surface: #fff;
+  --color-rail: #152938;
+  --color-ink: #172c3a;
+  --color-muted: #4d6170;
+  --color-accent: #086466;
+  --color-line: #dce5e9;
+}

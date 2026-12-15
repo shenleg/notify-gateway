@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import yaml
 from playwright.sync_api import expect, sync_playwright
 
-from gateway.people import resolve_person
+from gateway.policy.people import resolve_person
 from test_sources import _ACCOUNT, _SECRET, _create, _login, _push
 
 _PEOPLE = '/api/admin/people'
@@ -151,7 +151,7 @@ def test_directory_in_browser(serve, tmp_path):
         history.select_option(trace)
         check = page.get_by_role('button', name='核对归属')
         check.click()
-        result = page.get_by_role('status')
+        result = page.get_by_role('status').filter(has_text='追踪 ID：')
         expect(result).to_contain_text('未关联人员')
         expect(result).to_contain_text(trace)
         page.get_by_role('button', name='关联新人员').click()

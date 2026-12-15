@@ -1,0 +1,4 @@
+/* 配置范围、当前状态和相关动作按同一节奏排列。 */
+.control-fields { @apply mb-3 grid max-w-xl grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-4; }
+.control-actions { @apply flex flex-wrap gap-2; }
+.control-actions + p { @apply mt-3; }

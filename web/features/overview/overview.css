@@ -1,0 +1,14 @@
+/* 现状数值用一条读数带呈现；渠道观测保留可扫描的表格。 */
+.overview-toolbar { @apply mb-4 flex flex-wrap items-center justify-between gap-2; }
+.overview-health { @apply flex flex-wrap gap-2; }
+.overview-period { @apply mb-2 text-xs; }
+.overview-metrics { @apply mb-5 grid grid-cols-2 overflow-hidden rounded-xl border border-line bg-surface lg:grid-cols-4; }
+.overview-metrics > div { @apply min-w-0 border-line px-4 py-4; }
+.overview-metrics > div:nth-child(even) { @apply border-l; }
+.overview-metrics > div:nth-child(n+3) { @apply border-t lg:border-t-0; }
+.overview-metrics > div:nth-child(3) { @apply lg:border-l; }
+.overview-metrics dt { @apply text-muted; }
+.overview-metrics dd { @apply mt-1 text-3xl leading-tight font-semibold tabular-nums; overflow-wrap: anywhere; }
+.overview-metrics .overview-note { @apply text-xs leading-relaxed font-normal text-muted; }
+.overview-channels { min-width: 19rem; }
+.overview-channels td:nth-child(2) { white-space: nowrap; }

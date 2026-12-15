@@ -5,7 +5,7 @@ import os
 import yaml
 from playwright.sync_api import expect, sync_playwright
 
-from gateway.templates import render_message
+from gateway.policy.templates import render_message
 
 from test_channels import _receiver
 from test_delivery import _MAIN, _RULE, _bind, _wait_task

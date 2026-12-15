@@ -1,0 +1,6 @@
+/* YAML 编辑与历史版本对照。 */
+.config-bar { @apply flex flex-wrap items-center gap-3; }
+.config-bar strong { @apply mr-auto; }
+.config label { @apply my-3; }
+.config textarea { @apply font-mono; height: 36svh; tab-size: 2; }
+.config textarea[readonly] { @apply my-3; }

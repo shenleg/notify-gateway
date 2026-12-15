@@ -1,0 +1,87 @@
+/* 管理页的表单、操作层级、表格、焦点和浮层规范。 */
+body { @apply bg-canvas font-sans text-ink text-sm leading-relaxed; }
+h1, h2, h3 { @apply font-semibold leading-snug; }
+h1 { @apply text-[1.85rem]; }
+h2 { @apply mb-4 text-lg; }
+h3 { @apply mb-2 text-base; }
+p { @apply mb-3 text-muted; }
+ul, ol { @apply my-2 ps-5; }
+ul { @apply list-disc; }
+ol { @apply list-decimal; }
+small { @apply block text-xs leading-relaxed text-muted; }
+a, summary { @apply text-accent; }
+a:hover, summary:hover { @apply underline underline-offset-3; }
+summary { @apply cursor-pointer py-1.5 font-medium; }
+code, pre { @apply font-mono; overflow-wrap: anywhere; }
+code { @apply text-accent; }
+pre { @apply my-2 overflow-auto rounded-md bg-canvas p-3 text-xs whitespace-pre-wrap; }
+::selection { background: #d5eded; }
+:focus-visible { outline: 2px solid #148486; outline-offset: 3px; }
+fieldset { @apply min-w-0; }
+label { @apply grid min-w-0 gap-1.5 font-medium; }
+form { @apply flex flex-col gap-4; }
+input:not([type=checkbox],[type=radio]), select, textarea {
+  @apply min-h-10 w-full min-w-0 rounded-md border border-[#a8b8c2] bg-surface px-3 py-2 text-sm font-normal text-ink;
+}
+select { @apply pr-7; }
+textarea { @apply resize-y; }
+input::placeholder, textarea::placeholder { color: #627480; }
+input[type=checkbox], input[type=radio] { @apply size-4 shrink-0 accent-accent; }
+:is(input, textarea, select):disabled, textarea[readonly] { @apply bg-canvas text-muted; }
+button {
+  @apply inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-md border border-transparent px-3.5 py-2
+    text-center text-sm leading-snug font-semibold text-white;
+  background: var(--color-accent);
+}
+button:hover:not(:disabled) { background: #084d50; }
+button:is(.plain, [data-variant=secondary], [data-variant=ghost]) { @apply text-accent; background: transparent; }
+button[data-variant=secondary] { @apply border-line bg-surface text-ink; }
+button:is(.plain, [data-variant=secondary], [data-variant=ghost]):hover:not(:disabled) { background: #eaf3f3; }
+button[data-variant=danger] { background: #a32637; }
+button[data-variant=danger]:hover:not(:disabled) { background: #791c28; }
+button:disabled { @apply cursor-not-allowed opacity-50; }
+button svg { @apply size-4 shrink-0; }
+.badge {
+  @apply inline-flex w-fit max-w-full items-center gap-1.5 rounded-full px-2 py-0.5 align-middle text-xs leading-normal font-medium;
+  color: #425562; background: #eaf0f3;
+}
+.badge svg { @apply size-3.5 shrink-0; }
+.badge[data-tone=success] { color: #126144; background: #e1f2e9; }
+.badge[data-tone=info] { color: #19567c; background: #e4f0f8; }
+.badge[data-tone=warning] { color: #774b13; background: #fff0d5; }
+.badge[data-tone=danger] { color: #9a2433; background: #fce9eb; }
+.loading-state, .empty-state {
+  @apply flex items-center gap-2.5 rounded-md border border-line bg-canvas px-4 py-3 text-muted;
+  margin-block: .75rem;
+}
+.empty-state { @apply border-dashed; }
+.empty-state svg { @apply size-5 shrink-0 text-accent; }
+.spinner { @apply inline-block size-4 shrink-0 rounded-full border-2 border-current border-r-transparent; }
+@media (prefers-reduced-motion: no-preference) {
+  .spinner { animation: spin 0.8s linear infinite; }
+}
+@keyframes spin { to { transform: rotate(1turn); } }
+[role=alert] { @apply my-3 rounded-md border border-[#efc9cf] bg-[#fff4f5] px-3 py-2 text-[#9a2433]; overflow-wrap: anywhere; }
+.success { color: #126144; }
+.failed { color: #9a2433; }
+.table-scroll { @apply max-w-full overflow-x-auto rounded-md border border-line; }
+table { @apply w-full border-collapse text-left text-sm; }
+th, td { @apply border-b border-line px-3 py-2.5 align-top; overflow-wrap: anywhere; }
+th { @apply bg-canvas font-semibold text-muted; }
+tbody tr:last-child td { @apply border-b-0; }
+tbody tr:hover { @apply bg-[#f8fbfc]; }
+td time, .numeric { @apply tabular-nums; }
+html { scrollbar-gutter: stable; }
+body:has(.modal[data-state=open], .drawer[data-state=open]) { overflow: hidden; overscroll-behavior: contain; }
+.overlay { @apply pointer-events-auto fixed inset-0 z-40 bg-rail/55; }
+.modal, .drawer { @apply fixed z-50 min-w-0 bg-surface text-ink shadow-xl; }
+.modal { @apply top-1/2 left-1/2 max-h-[calc(100dvh-2rem)] w-[min(calc(100%-2rem),32rem)] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-xl border border-line p-5 md:p-6; }
+.modal h2, .drawer h2 { @apply m-0; }
+.modal-description { @apply mt-3 text-muted; overflow-wrap: anywhere; }
+.modal-actions { @apply mt-5 flex flex-wrap justify-end gap-2; }
+.drawer { @apply inset-y-0 right-0 flex w-full max-w-[42rem] flex-col border-l border-line; }
+.drawer-heading { @apply flex shrink-0 items-center justify-between gap-4 border-b border-line px-5 py-3; }
+.drawer-body { @apply min-h-0 flex-1 overflow-auto overscroll-contain px-5 py-4; }
+.dropdown { @apply z-50 min-w-36 rounded-md border border-line bg-surface p-1 shadow-lg; }
+.dropdown a { @apply block cursor-pointer rounded-sm px-3 py-2 text-ink no-underline; }
+.dropdown a[data-highlighted] { @apply bg-canvas text-accent outline-none; }

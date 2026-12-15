@@ -6,7 +6,7 @@ import time
 import yaml
 from playwright.sync_api import expect, sync_playwright
 
-from gateway.rules import evaluate
+from gateway.policy.rules import evaluate
 from test_channels import _create as _channel, _receiver
 from test_delivery import _DELIVERIES, _MAIN, _RULE, _bind, _wait_task
 from test_sources import _ACCOUNT, _SECRET, _login, _push, _records

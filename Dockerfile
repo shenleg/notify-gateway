@@ -3,7 +3,9 @@ FROM node:24-slim AS web
 WORKDIR /web
 COPY web/package*.json ./
 RUN npm ci --no-fund --no-audit
-COPY web/src src
+COPY web/app app
+COPY web/features features
+COPY web/shared shared
 RUN npm run build
 
 FROM python:3.13-slim

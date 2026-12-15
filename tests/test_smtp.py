@@ -15,7 +15,7 @@ import pytest
 import yaml
 from playwright.sync_api import expect, sync_playwright
 
-from gateway.rules import evaluate
+from gateway.policy.rules import evaluate
 from test_sources import _ACCOUNT, _PUSH, _create as _source, _login, _push, _records
 
 _CHANNELS = '/api/admin/channels'
