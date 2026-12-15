@@ -10,7 +10,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import events, rules
+from . import events
 from .store import Store
 
 admin = APIRouter(prefix='/events/{trace_id}/replay')
@@ -34,17 +34,19 @@ def _plan(db, store, trace_id):
     event = events.load_envelope(db, trace_id)
     if event is None:
         raise HTTPException(404, '历史事件不存在')
-    state = db.execute('SELECT status FROM events WHERE trace_id=?', (trace_id,)).fetchone()['status']
-    if state in ('pending', 'recovery_hold'):
+    original = db.execute('SELECT status, control_event_type FROM events WHERE trace_id=?', (trace_id,)).fetchone()
+    if original['status'] in ('pending', 'recovery_hold'):
         raise HTTPException(409, '原事件尚未结算，不能重放')
-    plan = rules.evaluate(event, store.read_config())
+    event['type'] = original['control_event_type'] or event['type']
+    # 显式重放只采用当前控制状态，不继承首次接收时的关闭决定。
+    plan = events.plan_deliveries(db, event, store.read_config(), event['type'])
     snapshots = {tuple(row) for row in db.execute('''
         SELECT d.channel_id, d.address, d.message, d.subject FROM deliveries d
         JOIN notifications n USING (notification_id) WHERE n.trace_id=?''', (trace_id,))}
     # 同一次重放内仍由规则去重；这里单独标记原处理或先前重放生成的同内容任务。
     for task in plan['tasks']:
         task['potential_duplicate'] = tuple(task[key] for key in ('channel_id', 'address', 'message', 'subject')) in snapshots
-    return plan
+    return event, plan
 
 
 def _token(trace_id, replay_id, plan):
@@ -56,7 +58,7 @@ def _token(trace_id, replay_id, plan):
 def _preview(request: Request, trace_id: str):
     store = request.app.state.store
     with store.transaction(write=False) as db:
-        plan = _plan(db, store, trace_id)
+        _, plan = _plan(db, store, trace_id)
     return plan | {'preview_token': _token(trace_id, uuid4().hex, plan)}
 
 
@@ -67,13 +69,13 @@ def _confirm(request: Request, trace_id: str, choice: _Confirmation):
     with store.transaction() as db:
         if db.execute('SELECT 1 FROM event_replays WHERE id=?', (replay_id,)).fetchone():
             raise HTTPException(409, '此预览已确认')
-        plan = _plan(db, store, trace_id)
+        event, plan = _plan(db, store, trace_id)
         # 配置或潜在重复变化时，必须重新展示结果，不能确认管理员未看到的内容。
         if not hmac.compare_digest(choice.preview_token, _token(trace_id, replay_id, plan)):
             raise HTTPException(409, '重放预览已失效，请重新预览')
         if not plan['tasks']:
             raise HTTPException(422, '当前策略没有可创建的投递任务')
-        delivery_ids = events.enqueue_plan(db, trace_id, plan)
+        delivery_ids = events.enqueue_plan(db, trace_id, event, plan)
         completed = datetime.now(UTC).isoformat()
         db.execute('INSERT INTO event_replays VALUES (?, ?, ?, ?, ?, ?)',
                    (replay_id, trace_id, completed, request.state.actor, plan['reason'], json.dumps(delivery_ids)))

@@ -120,3 +120,30 @@ def test_replay_in_browser(serve, tmp_path):
         expect(page.get_by_text(tasks[1]['delivery_id'], exact=True).first).to_be_visible()
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         browser.close()
+
+
+def test_replay_respects_notification_controls(serve, tmp_path):
+    """关闭使已预览重放失效；暂停允许持久入队，并在恢复后发送。"""
+    with _receiver() as (url, received), serve() as client:
+        _login(client, tmp_path)
+        binding = _bind(client, url)
+        trace = _push(client, binding['source_id'], payload=_MAIN).raise_for_status().json()['trace_id']
+        original = _records(client)
+        endpoint = f'/api/admin/events/{trace}/replay'
+        control = '/api/admin/notification-controls'
+        scope = {'scope': 'rule', 'key': 'team'}
+        client.put(_RULES, json=[_rule(binding)]).raise_for_status()
+        open_plan = client.post(endpoint + '/preview').raise_for_status().json()
+        close = client.post(control + '/preview', json=scope).raise_for_status().json()
+        client.put(control, json=scope | {'mode': 'closed', 'confirmation': close['confirmation']}).raise_for_status()
+        assert client.post(endpoint + '/confirm', json={'preview_token': open_plan['preview_token']}).status_code == 409
+        closed = client.post(endpoint + '/preview').raise_for_status().json()
+        assert closed['tasks'] == [] and '已关闭通知' in closed['reason']
+        assert not received and client.get(_DELIVERIES).json() == []
+        client.put(control, json=scope | {'mode': 'paused'}).raise_for_status()
+        paused = client.post(endpoint + '/preview').raise_for_status().json()
+        client.post(endpoint + '/confirm', json={'preview_token': paused['preview_token']}).raise_for_status()
+        assert _wait_task(client, trace, 'pending') and not received
+        client.put(control, json=scope | {'mode': 'open'}).raise_for_status()
+        assert _wait_task(client, trace, 'success') and len(received) == 1
+        assert _records(client) == original

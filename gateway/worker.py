@@ -17,12 +17,15 @@ def process_pending(store: Store, wake: Event) -> None:
 
 def _run(store: Store, wake: Event, stop: Event) -> None:
     while not stop.is_set():
+        # 先清信号再查库，避免在等待与清除之间丢掉恢复唤醒。
+        wake.clear()
+        if stop.is_set():
+            break
         with store.transaction() as db:
             task, delay = deliveries.claim(db)
         if task is None:
             # 新工作和停止都能提前打断退避；无定时任务时一直等到唤醒。
             wake.wait(delay)
-            wake.clear()
             continue
         # 网络请求不能持有数据库写锁，否则慢接收端会阻塞新事件的确认。
         result = channels.send_once(store, **task)

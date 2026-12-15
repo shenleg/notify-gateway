@@ -9,6 +9,8 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from .delivery_result import SendResult
+from .notification_controls import control_predicate, delivery_mode
+from .resend import blocked_reason
 from .store import Store
 
 admin = APIRouter()
@@ -61,6 +63,17 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
         db.execute('ALTER TABLE deliveries ADD COLUMN next_retry_at TEXT')
     if 'recovery_status' not in columns:
         db.execute('ALTER TABLE deliveries ADD COLUMN recovery_status TEXT')
+    for name, kind in {'source_id': 'TEXT', 'event_type': 'TEXT', 'rule_id': 'TEXT',
+                       'cancellation_reason': 'TEXT', 'suppress_retry': 'INTEGER NOT NULL DEFAULT 0'}.items():
+        if name not in columns:
+            db.execute(f'ALTER TABLE deliveries ADD COLUMN {name} {kind}')
+    if 'source_id' not in columns:
+        # 不能按当前配置猜测历史任务的规则归属；来源和类型仍能从事件恢复。
+        db.execute("""UPDATE deliveries AS d SET (source_id,event_type)=(
+            SELECT e.source_id,json_extract(e.envelope,'$.type') FROM notifications n
+            JOIN events e ON e.trace_id=n.trace_id WHERE n.notification_id=d.notification_id)""")
+    if 'retry_after_attempt_id' not in columns:
+        db.execute('ALTER TABLE deliveries ADD COLUMN retry_after_attempt_id INTEGER NOT NULL DEFAULT 0')
     db.execute('CREATE INDEX IF NOT EXISTS due_tasks ON deliveries(next_retry_at) WHERE next_retry_at IS NOT NULL')
     db.execute('CREATE INDEX IF NOT EXISTS notification_tasks ON deliveries(notification_id)')
     db.execute("CREATE INDEX IF NOT EXISTS ready_tasks ON deliveries(status) WHERE status='pending'")
@@ -75,29 +88,32 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
 
 
 def enqueue(db: sqlite3.Connection, trace_id: str, channel_id: str, address: str, message: str,
-            subject: str | None = None) -> str:
-    """在事件结算事务 db 内固定 trace_id 的投递快照，返回新投递标识；写入错误透传。"""
+            subject: str | None = None, *, source_id: str, event_type: str, rule_id: str) -> str:
+    """在事件结算事务 db 内为 trace_id 固定实例、地址、正文、可选邮件主题及策略归属；返回新投递标识，写入错误透传。"""
     notification_id, delivery_id = uuid4().hex, uuid4().hex
     db.execute('INSERT INTO notifications(notification_id,trace_id,target) VALUES (?,?,?)',
                (notification_id, trace_id, address))
-    db.execute('''INSERT INTO deliveries(delivery_id,notification_id,channel_id,address,message,subject,created_at)
-                  VALUES (?,?,?,?,?,?,?)''',
-               (delivery_id, notification_id, channel_id, address, message, subject, datetime.now(UTC).isoformat()))
+    db.execute('''INSERT INTO deliveries(delivery_id,notification_id,channel_id,address,message,subject,created_at,
+                                            source_id,event_type,rule_id)
+                  VALUES (?,?,?,?,?,?,?,?,?,?)''',
+               (delivery_id, notification_id, channel_id, address, message, subject, datetime.now(UTC).isoformat(),
+                source_id, event_type, rule_id))
     return delivery_id
 
 
 def claim(db: sqlite3.Connection) -> tuple[dict | None, float | None]:
     """在 db 写事务内登记一次尝试，返回发送参数或空闲等待秒数（空表示无期限）；存储错误透传。"""
     now = datetime.now(UTC)
-    retry = db.execute("""SELECT delivery_id, next_retry_at FROM deliveries
-                          WHERE next_retry_at IS NOT NULL AND status IN (?,?,?)
+    blocked = control_predicate()
+    retry = db.execute(f"""SELECT delivery_id, next_retry_at FROM deliveries d
+                          WHERE next_retry_at IS NOT NULL AND status IN (?,?,?) AND NOT {blocked}
                           ORDER BY next_retry_at LIMIT 1""", _RETRYABLE).fetchone()
     delay = (datetime.fromisoformat(retry['next_retry_at']) - now).total_seconds() if retry else None
     # 分开查最近的重试和首发，避免扫描历史任务；到期重试不能被持续入队的新消息饿死。
     if delay is not None and delay <= 0:
         delivery_id = retry['delivery_id']
     else:
-        pending = db.execute("SELECT delivery_id FROM deliveries WHERE status='pending' ORDER BY rowid LIMIT 1").fetchone()
+        pending = db.execute(f"SELECT delivery_id FROM deliveries d WHERE status='pending' AND NOT {blocked} ORDER BY rowid LIMIT 1").fetchone()
         if not pending:
             return None, delay
         delivery_id = pending['delivery_id']
@@ -119,10 +135,13 @@ def finish(db: sqlite3.Connection, delivery_id: str, result: SendResult, store: 
     status = result.status
     if status in _RETRYABLE:
         # 恢复确认只授权一次请求，即使请求中断也不能用普通重启策略再次发出。
-        recovered = db.execute('SELECT recovery_status FROM deliveries WHERE delivery_id=?', (delivery_id,)).fetchone()
-        if recovered['recovery_status'] is None:
+        recovered = db.execute('SELECT recovery_status,suppress_retry FROM deliveries WHERE delivery_id=?', (delivery_id,)).fetchone()
+        if recovered['recovery_status'] is None and not recovered['suppress_retry']:
             intervals = retry_policy(store.read_config()).intervals_seconds
-            count = db.execute('SELECT COUNT(*) FROM attempts WHERE delivery_id=?', (delivery_id,)).fetchone()[0]
+            # 补发开启新一轮调度，但旧尝试仍属于同一个投递任务。
+            count = db.execute('''SELECT COUNT(*) FROM attempts WHERE delivery_id=? AND id >
+                               (SELECT retry_after_attempt_id FROM deliveries WHERE delivery_id=?)''',
+                               (delivery_id, delivery_id)).fetchone()[0]
             if count <= len(intervals):
                 due = (now + timedelta(seconds=intervals[count - 1])).isoformat()
             else:
@@ -146,7 +165,13 @@ def _list(request: Request, trace_id: str | None = None):
         for row in rows:
             attempts = db.execute('SELECT * FROM attempts WHERE delivery_id=? ORDER BY id',
                                   (row['delivery_id'],))
-            records.append(dict(row) | {'attempts': [dict(item) for item in attempts]})
+            record = dict(row)
+            record.pop('suppress_retry')
+            record.pop('retry_after_attempt_id')
+            mode = delivery_mode(db, row['delivery_id'])
+            record['resend_blocked_reason'] = blocked_reason(
+                row['status'], row['next_retry_at'], row['recovery_status'], mode)
+            records.append(record | {'attempts': [dict(item) for item in attempts], 'control_mode': mode})
         return records
 
 
@@ -159,6 +184,8 @@ def _recovery_retry(request: Request, delivery_id: str, choice: _RecoveryChoice)
     if not choice.confirm:
         raise HTTPException(422, '请核对接收端记录并明确确认再次尝试')
     with request.app.state.store.transaction() as db:
+        if delivery_mode(db, delivery_id) == 'closed':
+            raise HTTPException(409, '此投递任务的通知已关闭')
         # 按投递标识原子领取确认，避免重复点击或并发请求多次入队。
         selected = db.execute("""UPDATE deliveries SET status='pending'
                                  WHERE delivery_id=? AND status='recovery_hold'""", (delivery_id,))

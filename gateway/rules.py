@@ -131,8 +131,8 @@ def _match(event, rule, push):
     return 'matched', '命中主分支推送' if push else '已匹配'
 
 
-def evaluate(event: dict, config: dict) -> dict:
-    """按配置 config 试算统一 event，返回状态、逐条原因和去重任务，不写入或发送；非法规则抛出 ValidationError。"""
+def evaluate(event: dict, config: dict, *, is_closed=None) -> dict:
+    """按配置 config 试算统一 event，返回状态、逐条原因和去重任务；is_closed 可判断规则或渠道是否关闭，不写入或发送；非法规则抛出 ValidationError。"""
     channels = {item['id']: item for item in config['channels']}
     results, tasks = [], []
     seen = set()
@@ -145,7 +145,13 @@ def evaluate(event: dict, config: dict) -> dict:
             status = 'filtered'
         if outcome == 'matched':
             status = 'matched'
+            blocked = 0
+            rule_closed = is_closed is not None and is_closed(None, rule.id)
             for channel_id in rule.channel_ids:
+                if rule_closed or (is_closed is not None and is_closed(channel_id, rule.id)):
+                    blocked += 1
+                    reason += f'，{channel_id} 已关闭通知'
+                    continue
                 channel = channels.get(channel_id)
                 if not channel or not channel['enabled']:
                     reason += f'，{channel_id} 渠道不存在或未启用'
@@ -165,8 +171,10 @@ def evaluate(event: dict, config: dict) -> dict:
                 seen.add(key)
                 tasks.append({'rule_id': rule.id, 'channel_id': channel_id, 'address': address,
                               'message': message.body, 'subject': message.subject})
-            if rule.stop:
+            if rule.stop and not rule_closed:
                 outcome, reason = 'stopped', reason + '，停止后续匹配'
+            elif blocked == len(rule.channel_ids):
+                outcome = 'closed'
         results.append({'rule_id': rule.id, 'status': outcome, 'reason': reason})
         if outcome == 'stopped':
             break

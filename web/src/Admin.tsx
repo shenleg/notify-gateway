@@ -3,8 +3,10 @@ import { useEffect, useState } from 'react';
 import { api } from './api';
 import { Channels } from './Channels';
 import { Config } from './Config';
+import { DeliveryRecords } from './DeliveryRecords';
 import { Events } from './Events';
 import { Logs, AuditTable } from './Logs';
+import { NotificationControls } from './NotificationControls';
 import { People } from './People';
 import { Rules } from './Rules';
 import { Sources } from './Sources';
@@ -18,9 +20,14 @@ const pages = [
   { id: 'rules', label: '通知规则', component: Rules },
   { id: 'templates', label: '消息模板', component: Templates },
   { id: 'events', label: '事件记录', component: Events },
+  { id: 'deliveries', label: '投递记录', component: Deliveries },
   { id: 'logs', label: '日志查询', component: Logs },
   { id: 'config', label: '配置管理', component: Config },
 ];
+
+function Deliveries() {
+  return <section><DeliveryRecords /></section>;
+}
 
 const retryPolicyPath = 'admin/retry-policy';
 type RetryPolicy = { intervals_seconds: number[] };
@@ -93,6 +100,7 @@ function Settings({ saved, onSave }: { saved: string; onSave: (name: string) => 
       </form>
       {error && <p role="alert">{error}</p>}
     </section>
+    <NotificationControls onSave={() => setAuditRevision(current => current + 1)} />
     <RetrySettings onSave={() => setAuditRevision(current => current + 1)} />
     <section>
       <h2>操作记录</h2>

@@ -1,0 +1,131 @@
+// 显示原投递任务和尝试，提供单条、选中批次及事件补发。
+import { useEffect, useState } from 'react';
+import { api } from './api';
+
+type Delivery = {
+  trace_id: string; notification_id: string; delivery_id: string; channel_id: string; address: string;
+  message: string; subject: string | null; status: string; created_at: string; next_retry_at: string | null;
+  resend_blocked_reason: string | null; control_mode: string; cancellation_reason: string | null; recovery_status: string | null;
+  attempts: { id: number; started_at: string; finished_at: string | null; status: string;
+    detail: string | null; http_status: number | null }[];
+};
+type Scope = { delivery_ids: string[] } | { trace_id: string };
+type Result = { queued: string[]; skipped: { delivery_id: string; reason: string }[] };
+const outcomes: Record<string, string> = {
+  pending: '待发送', sending: '发送中', success: '发送成功', unknown: '结果未知',
+  permanent: '永久失败', temporary: '暂时失败', connection_error: '连接失败', failed: '最终失败',
+  cancelled: '已取消', canceled: '已取消', recovery_hold: '恢复后待核对',
+};
+const unavailable: Record<string, string> = {
+  success: '已成功', cancelled: '已取消', pending: '待发送', sending: '发送中',
+  retry_scheduled: '等待自动重试', missing: '任务不存在', recovery_hold: '恢复后待核对',
+  notification_closed: '通知已关闭', recovery_confirmed: '已完成恢复确认的一次尝试',
+};
+
+/** 显示全部最近任务或 traceId 对应的事件任务；revision 变化时刷新，失败时就地提示。 */
+export function DeliveryRecords({ traceId, revision }: { traceId?: string; revision?: object }) {
+  const path = 'admin/deliveries' + (traceId ? '?trace_id=' + encodeURIComponent(traceId) : '');
+  const [tasks, setTasks] = useState<Delivery[]>();
+  const [selected, setSelected] = useState<string[]>([]);
+  const [result, setResult] = useState<Result>();
+  const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const eligible = tasks?.filter(task => task.resend_blocked_reason === null) ?? [];
+  const chosen = eligible.filter(task => selected.includes(task.delivery_id)).map(task => task.delivery_id);
+
+  useEffect(() => {
+    let disposed = false;
+    setLoadError('');
+    api<Delivery[]>(path).then(rows => { if (!disposed) setTasks(rows); })
+      .catch(err => { if (!disposed) setLoadError(err.message); });
+    return () => { disposed = true; };
+  }, [path, revision, refresh]);
+
+  async function resend(scope: Scope) {
+    setBusy(true);
+    setResult(undefined);
+    setError('');
+    try {
+      const queued = await api<Result>('admin/deliveries/resend', 'POST', scope);
+      setResult(queued);
+      setSelected([]);
+      // 排队已成功时，即使刷新读取失败，也不能让旧状态继续提供补发按钮。
+      setTasks(undefined);
+      setRefresh(value => value + 1);
+    } catch (err) { setError((err as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  async function retryRecovery(task: Delivery) {
+    if (!window.confirm(`再次尝试投递 ${task.delivery_id}？原机可能已发送，请先核对接收端记录。`)) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api(`admin/deliveries/${encodeURIComponent(task.delivery_id)}/recovery-retry`, 'POST', { confirm: true });
+      setTasks(undefined);
+      setRefresh(value => value + 1);
+    } catch (err) { setError((err as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  return <div className="delivery-records">
+    <div className="resend-actions">
+      {!traceId && <button className="plain" disabled={busy} onClick={() => {
+        setError(''); setRefresh(value => value + 1);
+      }}>刷新投递记录</button>}
+      {tasks && (traceId
+        ? <button disabled={busy || !!loadError || !eligible.length} onClick={() => void resend({ trace_id: traceId })}>补发此事件失败项</button>
+        : <button disabled={busy || !!loadError || !chosen.length} onClick={() => void resend({ delivery_ids: chosen })}>补发选中项</button>)}
+      {!!tasks?.length && <span>可补发 {eligible.length} 项{!traceId && ` · 已选 ${chosen.length} 项`}</span>}
+    </div>
+    {result && <p role="status">已安排 {result.queued.length} 项补发，跳过 {result.skipped.length} 项。
+      {result.skipped.length > 0 && ` ${[...new Set(result.skipped.map(item => unavailable[item.reason] || '状态已变更'))].join('、')}。`}
+    </p>}
+    {(error || loadError) && <p role="alert">{error || loadError}</p>}
+    {!tasks && !loadError && <p>正在加载投递记录…</p>}
+    {tasks?.length === 0 && <p>{traceId ? '此事件未产生投递任务，无法补发。' : '暂无投递任务。'}</p>}
+    {tasks?.map(task => <div key={task.delivery_id} className="delivery">
+      <h3>投递任务 · {task.status === 'pending' && task.control_mode === 'paused' ? '已暂停' : (outcomes[task.status] || task.status)}</h3>
+      {task.cancellation_reason && <p>{task.cancellation_reason}</p>}
+      {task.control_mode === 'paused' && task.next_retry_at && <p>重试已暂停</p>}
+      {task.recovery_status && <p>备份时：{outcomes[task.recovery_status] || task.recovery_status}。</p>}
+      {task.status === 'recovery_hold' && <>
+        <p>原机可能已发送，不会自动重发。请按投递标识核对接收端记录。</p>
+        <button className="plain" disabled={busy || !!loadError || task.control_mode === 'closed'} onClick={() => void retryRecovery(task)}>再次尝试此任务</button>
+      </>}
+      <div className="resend-actions">
+        {!traceId && <label className="resend-choice">
+          <input type="checkbox" aria-label={`选择投递任务 ${task.delivery_id}`}
+            disabled={busy || !!loadError || task.resend_blocked_reason !== null} checked={chosen.includes(task.delivery_id)}
+            onChange={event => setSelected(event.target.checked ? [...chosen, task.delivery_id]
+              : chosen.filter(id => id !== task.delivery_id))} />选择任务
+        </label>}
+        {task.resend_blocked_reason === null
+          ? <button className="plain" disabled={busy || !!loadError} onClick={() => void resend({ delivery_ids: [task.delivery_id] })}>补发此任务</button>
+          : <small>{unavailable[task.resend_blocked_reason] || '当前状态'}，不可补发</small>}
+      </div>
+      <dl>
+        {!traceId && <><dt>追踪 ID</dt><dd>{task.trace_id}</dd></>}
+        <dt>通知标识</dt><dd>{task.notification_id}</dd>
+        <dt>投递标识</dt><dd>{task.delivery_id}</dd>
+        <dt>渠道实例</dt><dd>{task.channel_id}</dd>
+        <dt>接收地址</dt><dd>{task.address}</dd>
+        {task.subject && <><dt>消息主题</dt><dd>{task.subject}</dd></>}
+        <dt>消息正文</dt><dd className="delivery-message">{task.message}</dd>
+        <dt>创建时间</dt><dd>{new Date(task.created_at).toLocaleString('zh-CN')}</dd>
+        {task.next_retry_at && <>
+          <dt>下次重试</dt><dd><time dateTime={task.next_retry_at}>{new Date(task.next_retry_at).toLocaleString('zh-CN')}</time></dd>
+        </>}
+      </dl>
+      {task.attempts.map((attempt, index) => <p key={attempt.id}>
+        第 {index + 1} 次尝试 · {new Date(attempt.started_at).toLocaleString('zh-CN')}
+        {attempt.finished_at && ` 至 ${new Date(attempt.finished_at).toLocaleString('zh-CN')}`}
+        {' · '}{outcomes[attempt.status]}
+        {attempt.detail && attempt.detail !== outcomes[attempt.status] && ` · ${attempt.detail}`}
+        {attempt.http_status && ` · HTTP ${attempt.http_status}`}
+      </p>)}
+    </div>)}
+  </div>;
+}
