@@ -87,11 +87,11 @@ def _replace(request: Request, items: list[Rule]):
 def check_bindings(config: dict, db: sqlite3.Connection) -> None:
     """核对 config 内规则与实例的绑定，不读取事务 db；失败抛出带分区的 ConfigError。"""
     sources = {s['id'] for s in config['sources']}
-    channels = {c['id'] for c in config['channels']}
+    channels = {c['id']: c['type'] for c in config['channels']}
     for i, item in enumerate(config.get('rules', [])):
         if item['source_id'] not in sources:
             raise ConfigError(f'rules[{i}].source_id：事件源不存在')
-        if not channels.issuperset(item['channel_ids']):
+        if not channels.keys() >= set(item['channel_ids']):
             raise ConfigError(f'rules[{i}].channel_ids：渠道不存在')
         template_id = item.get('template_id')
         path = f'rules[{i}].template_id'
@@ -102,6 +102,14 @@ def check_bindings(config: dict, db: sqlite3.Connection) -> None:
         required_type = 'gitea.push' if template_id == 'gitea-push' else template.get('event_type')
         if required_type and item['event_type'] != required_type:
             raise ConfigError(f'{path}：模板不适用于此事件类型')
+        # 个人示例不能退化成向固定端点广播，也不能改用与模板语义无关的目标。
+        if channel_type := template.get('channel_type'):
+            if any(channels[key] != channel_type for key in item['channel_ids']):
+                raise ConfigError(f'rules[{i}].channel_ids：此示例只支持邮件渠道')
+        if field := template.get('target_field'):
+            targets = item.get('targets') or []
+            if not targets or any(t['kind'] != 'dynamic_person' or t['field'] != field for t in targets):
+                raise ConfigError(f'rules[{i}].targets：此示例的动态账号字段必须为 {field}')
     if 'push_rule' in config:
         rule = PushRule.model_validate(config['push_rule'])
         try:

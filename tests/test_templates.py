@@ -72,7 +72,15 @@ def test_builtin_examples(serve, tmp_path):
             'gitea-pull-request-merged': '【PR 合并】alice · lab/game #9 修复存档\nhttps://git.example/lab/game/pulls/9',
             'gitea-issue-opened': '【Issue 创建】alice · lab/game #9 修复存档\nhttps://git.example/lab/game/issues/9',
             'gitea-issue-closed': '【Issue 关闭】alice · lab/game #9 修复存档\n创建人：alice\nhttps://git.example/lab/game/issues/9',
+            'gitea-issue-comment': 'alice 在 lab/game 中提到了你\n#9 修复存档\nhttps://git.example/lab/game/issues/9\n\n请 @bob 核对存档',
+            'gitea-pull-request-comment': 'alice 在 lab/game 中提到了你\n#9 修复存档\nhttps://git.example/lab/game/pulls/9\n\n请 @bob 核对存档',
             'gitea-issue-assigned': '【Issue 指派】alice · lab/game #9 修复存档\n当前被指派人：bob、carol\nhttps://git.example/lab/game/issues/9',
+            'gitea-pull-request-review-requested': '【请求评审】alice · lab/game #9 修复存档\n被请求评审人：bob\nhttps://git.example/lab/game/pulls/9',
+            'gitea-pull-request-review-approved': '【评审批准】alice · lab/game #9 修复存档\nhttps://git.example/lab/game/pulls/9\n请核对存档逻辑',
+            'gitea-pull-request-review-rejected': '【评审要求修改】alice · lab/game #9 修复存档\nhttps://git.example/lab/game/pulls/9\n请核对存档逻辑',
+            'gitea-pull-request-review-comment': '【评审仅评论】alice · lab/game #9 修复存档\nhttps://git.example/lab/game/pulls/9\n请核对存档逻辑',
+            'gitea-issue-assigned-personal': '【Issue 指派个人提醒】alice · lab/game #9 修复存档\n当前被指派人：bob、carol\nhttps://git.example/lab/game/issues/9',
+            'gitea-issue-closed-personal': '【Issue 关闭个人提醒】alice · lab/game #9 修复存档\n创建人：alice\nhttps://git.example/lab/game/issues/9',
         }
         assert samples.keys() == {item['id'] for item in library} == expected.keys()
         for item in library:
