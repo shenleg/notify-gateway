@@ -33,6 +33,7 @@ def create_app() -> FastAPI:
     store.register_config('gateway_name', lambda value: _Settings(gateway_name=value))
     store.register_config('people', people.validate_config)
     store.register_config('push_rule', rules.PushRule.model_validate)
+    store.register_config('rules', rules.validate_config)
     store.register_config('sensitive_fields', logs.validate_config)
     store.register_instance('sources', 'gitea', sources.validate_config)
     store.register_instance('channels', 'webhook', channels.validate_config)

@@ -6,6 +6,7 @@ type RecordEntry = {
   source_id: string; event_id: string; trace_id: string; type: string;
   received_at: string; actor: string | null; repository?: string; branch?: string | null;
   status: string; reason: string | null; duplicates: number;
+  rule_results?: { rule_id: string; status: string; reason: string }[];
   data: { ref?: string; before?: string; after?: string; head_commit?: { timestamp?: string } };
 };
 
@@ -13,6 +14,9 @@ type Delivery = {
   notification_id: string; delivery_id: string; channel_id: string; address: string;
   message: string; status: string; created_at: string;
   attempts: { id: number; started_at: string; detail: string | null; http_status: number | null }[];
+};
+const ruleOutcomes: Record<string, string> = {
+  matched: '已匹配', unmatched: '未匹配', filtered: '已过滤', stopped: '匹配后停止',
 };
 const outcomes: Record<string, string> = {
   pending: '待发送', sending: '发送中', success: '发送成功', unknown: '结果未知',
@@ -76,7 +80,7 @@ export function Events() {
     {entries.map(entry => <article key={entry.trace_id}>
       <div className="source-heading">
         <h3>{entry.repository || entry.type}</h3>
-        <span>{entry.status === 'matched' ? '已匹配' : entry.status === 'unmatched' ? '未匹配' : '待处理'}</span>
+        <span>{ruleOutcomes[entry.status] || '待处理'}</span>
       </div>
       <div>{names[entry.source_id] || entry.source_id} · {entry.actor || '未知操作人'}{entry.repository && ` · ${entry.branch || entry.data.ref}`}</div>
       <p>接收于 {new Date(entry.received_at).toLocaleString('zh-CN')} · 重复上报 {entry.duplicates} 次</p>
@@ -86,7 +90,7 @@ export function Events() {
       }}>
         <summary>查看详情</summary>
         <dl>
-          <dt>处理结果</dt><dd>{entry.reason || '待处理'}</dd>
+          {!entry.rule_results?.length && <><dt>处理结果</dt><dd>{entry.reason || '待处理'}</dd></>}
           <dt>事件类型</dt><dd>{entry.type}</dd>
           <dt>追踪 ID</dt><dd>{entry.trace_id}</dd>
           <dt>事件标识</dt><dd>{entry.event_id}</dd>
@@ -98,6 +102,12 @@ export function Events() {
             <dt>提交时间</dt><dd>{entry.data.head_commit?.timestamp || '未提供'}</dd>
           </> : <><dt>业务字段</dt><dd><pre>{JSON.stringify(entry.data, null, 2)}</pre></dd></>}
         </dl>
+        {!!entry.rule_results?.length && <ol className="rule-results" aria-label="规则处理结果">
+          {entry.rule_results.map(result => <li key={result.rule_id}>
+            <strong>{result.rule_id} · {ruleOutcomes[result.status] || result.status}</strong>
+            <div>{result.reason}</div>
+          </li>)}
+        </ol>}
         {entry.status === 'matched' && expanded[entry.trace_id] && <Deliveries entry={entry} />}
       </details>
     </article>)}
