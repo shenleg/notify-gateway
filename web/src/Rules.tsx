@@ -1,6 +1,7 @@
 // 编辑默认关闭的主分支推送规则，不为管理员代选事件源或出站实例。
 import { useEffect, useState } from 'react';
 import { api } from './api';
+import { GiteaExamples } from './GiteaExamples';
 
 type Instance = { id: string; name: string; type: string; enabled: boolean };
 type Rule = { enabled: boolean; source_id: string; repository: string; branch: string; channel_id: string };
@@ -21,7 +22,7 @@ export function Rules() {
       setRule(rule);
     }).catch(err => setError(err.message));
   }, []);
-  return <section className="rules">
+  return <><section className="rules">
     <h2>主分支推送</h2>
     {rule && <form onChange={() => { setSaved(false); setError(''); }} onSubmit={async event => {
       event.preventDefault();
@@ -53,5 +54,7 @@ export function Rules() {
     </form>}
     {saved && <p role="status" className="success">规则已保存</p>}
     {error && <p role="alert">{error}</p>}
-  </section>;
+  </section>
+  <GiteaExamples sources={sources} channels={channels} />
+  </>;
 }

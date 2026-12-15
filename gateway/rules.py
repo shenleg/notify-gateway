@@ -1,10 +1,11 @@
-"""主分支推送规则：管理绑定及默认关闭的中文示例。"""
+"""管理主分支推送绑定，并按事件类型选择内置示例。"""
 
 import sqlite3
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
+from . import gitea_examples
 from .config_schema import ConfigError
 
 admin = APIRouter(prefix='/rules')
@@ -44,6 +45,8 @@ def check_bindings(config: dict, db: sqlite3.Connection) -> None:
 
 def evaluate(event: dict, config: dict) -> tuple[str | None, str]:
     """按 config 试算统一 event，返回命中渠道 ID 和原因；配置字段非法时抛出 ValidationError。"""
+    if event['type'] in gitea_examples.EXAMPLES:
+        return gitea_examples.evaluate(event, config)
     rule = PushRule(**config.get('push_rule', {}))
     if not rule.enabled or event['type'] != 'gitea.push':
         return None, '未匹配任何路由规则'

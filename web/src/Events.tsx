@@ -85,7 +85,7 @@ export function Events() {
         <h3>{entry.repository || entry.type}</h3>
         <span>{entry.status === 'matched' ? '已匹配' : entry.status === 'unmatched' ? '未匹配' : '待处理'}</span>
       </div>
-      <div>{names[entry.source_id] || entry.source_id} · {entry.actor || '未知操作人'}{entry.repository && ` · ${entry.branch || entry.data.ref}`}</div>
+      <div>{names[entry.source_id] || entry.source_id} · {entry.actor || '未知操作人'}{entry.type === 'gitea.push' && (entry.branch || entry.data.ref) && ` · ${entry.branch || entry.data.ref}`}</div>
       <p>接收于 {new Date(entry.received_at).toLocaleString('zh-CN')} · 重复上报 {entry.duplicates} 次</p>
       <details onToggle={event => {
         const open = event.currentTarget.open;
@@ -98,7 +98,7 @@ export function Events() {
           <dt>追踪 ID</dt><dd>{entry.trace_id}</dd>
           <dt>事件标识</dt><dd>{entry.event_id}</dd>
           <dt>事件源实例</dt><dd>{entry.source_id}</dd>
-          {entry.repository ? <>
+          {entry.type === 'gitea.push' ? <>
             <dt>引用</dt><dd>{entry.data.ref}</dd>
             <dt>变更前</dt><dd>{entry.data.before}</dd>
             <dt>变更后</dt><dd>{entry.data.after}</dd>
