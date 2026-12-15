@@ -2,13 +2,16 @@
 
 import json
 import os
+import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Thread
+from threading import Event, Thread
 
+import yaml
 from playwright.sync_api import expect, sync_playwright
 
 from test_channels import ACCOUNT, CHANNELS, _login
+from test_sources import _PUSH, _create as _source, _push, _records
 
 
 NWT = f'{CHANNELS}/nwt'
@@ -317,3 +320,220 @@ def test_browser_nwt_configuration_and_explicit_checks(serve, tmp_path):
         ]
         assert TOKEN not in page.content() and 'private-peer' not in page.content()
         browser.close()
+
+
+_GROUPS = '/api/admin/group-chats'
+_TASKS = '/api/admin/deliveries'
+
+
+def _settled(client, trace, count):
+    """返回已结算的指定数量任务；超时抛断言，HTTP 异常透传。"""
+    deadline = time.monotonic() + 5  # 留出本机异步入队和 HTTP 往返的时间。
+    while time.monotonic() < deadline:
+        tasks = client.get(_TASKS, params={'trace_id': trace}).raise_for_status().json()
+        if len(tasks) == count and all(t['status'] not in ('pending', 'sending') for t in tasks):
+            return tasks
+        time.sleep(0.02)
+    raise AssertionError(f'任务未结算：{tasks}')
+
+
+def _nwt_rule(source, channel, targets):
+    """构造仅匹配样例仓库推送的规则；无 I/O 或业务异常。"""
+    return dict(id='nwt-route', source_id=source, event_type='gitea.push', enabled=True,
+                channel_ids=[channel], targets=targets,
+                conditions={'field': 'repository', 'op': 'eq', 'value': 'lab/game'})
+
+
+def test_route_group_alias_and_personal_targets(serve, tmp_path):
+    """新事件用更新后的群 ID；默认排除动态操作人，不影响固定个人或其他有效目标。"""
+    def reply(method, path):
+        """返回逐路径的合成传输确认，不表示收件；无异常。"""
+        return (200, _user_ack(command=3011, recipients=[_member()]) if path == '/send/group' else _user_ack())
+
+    with _native(reply) as (url, received), serve() as client:
+        _login(client, tmp_path)
+        source = _source(client)
+        channel = _add(client, url, enabled=True)
+        client.put(_GROUPS, json=[{'alias': 'engineering', 'group_id': 'raw-group-old'}]).raise_for_status()
+        people = {}
+        for name, account in [('alice', '用户-A'), ('bob', 'user/B'), ('carol', None)]:
+            people[name] = client.post('/api/admin/people', json={'name': name, 'lan_account': account,
+                'accounts': [{'source_id': source, 'account': name}]}).raise_for_status().json()['id']
+        rule = _nwt_rule(source, channel, [
+            {'kind': 'group_chat', 'alias': 'engineering'}, {'kind': 'group_chat', 'alias': 'missing-group'},
+            {'kind': 'dynamic_person', 'field': 'actor'},
+            {'kind': 'dynamic_person', 'field': 'data.head_commit.message'},
+            {'kind': 'fixed_person', 'person_id': people['alice']},
+            {'kind': 'fixed_person', 'person_id': people['carol']},
+        ])
+        client.put('/api/admin/rules', json=[rule]).raise_for_status()
+        for after, group in [('b', 'raw-group-old'), ('c', '原始/群-新')]:
+            payload = _PUSH | {'after': after * 40, 'head_commit': _PUSH['head_commit'] | {'message': 'bob'}}
+            trace = _push(client, source, payload=payload).raise_for_status().json()['trace_id']
+            tasks = _settled(client, trace, 3)
+            assert [(t['target_kind'], t['target_id'], t['address'], t['status']) for t in tasks] == [
+                ('group', group, url, 'transport_acknowledged'), ('user', 'user/B', url, 'transport_acknowledged'),
+                ('user', '用户-A', url, 'transport_acknowledged')]
+            assert [(path, body.get('group_id', body.get('user_id'))) for _, path, _, body in received[-3:]] == [
+                ('/send/group', group), ('/send/user', 'user/B'), ('/send/user', '用户-A')]
+            assert all(headers['Authorization'] == f'Bearer {TOKEN}' for _, _, headers, _ in received)
+            [event] = [e for e in _records(client) if e['trace_id'] == trace]
+            assert all(value in event['reason'] for value in ('missing-group', '缺少群聊映射', '已排除操作人', 'carol', '缺少内网通账号'))
+            client.put(_GROUPS, json=[{'alias': 'engineering', 'group_id': '原始/群-新'}]).raise_for_status()
+        assert client.get('/api/admin/rules').raise_for_status().json()[0]['targets'][0] == rule['targets'][0]
+        assert len(received) == 6
+
+
+
+def test_formal_group_retry_requires_proof_of_no_submission(serve, tmp_path):
+    """已部分提交、已入队未确认、断连都不自动重发；无路由可重试原群 ID。"""
+    group = _user_ack(command=3011, transport_acknowledged=False)
+    skipped = _member(skipped=True, submitted=False, acknowledged=False, error='synthetic-skip')
+    answers = iter([(200, group | {'recipients': [_member(), skipped]}),
+                    (502, group | {'recipients': [_member(acknowledged=False, error='synthetic-timeout')]}),
+                    None,
+                    (502, group | {'submitted': False, 'message_id': '', 'recipients': [skipped], 'error': 'no route'}),
+                    (200, group | {'transport_acknowledged': True, 'recipients': [_member()]})])
+    with _native(lambda method, path: next(answers)) as (url, received), serve() as client:
+        _login(client, tmp_path)
+        source = _source(client)
+        channel = _add(client, url, enabled=True)
+        client.put('/api/admin/retry-policy', json={'intervals_seconds': [1]}).raise_for_status()
+        client.put(_GROUPS, json=[{'alias': 'team', 'group_id': 'snapshot-id'}]).raise_for_status()
+        client.put('/api/admin/rules', json=[_nwt_rule(source, channel, [{'kind': 'group_chat', 'alias': 'team'}])]).raise_for_status()
+        for after, state, submission in [('b', 'partial', 'some'), ('c', 'unknown', 'all'),
+                                         ('d', 'unknown', 'unknown'), ('e', 'temporary', 'none')]:
+            trace = _push(client, source, payload=_PUSH | {'after': after * 40}).raise_for_status().json()['trace_id']
+            [task] = _settled(client, trace, 1)
+            assert task['status'] == state
+            assert task['attempts'][0]['nwt_result']['submission'] == submission
+            if state == 'temporary':
+                assert task['next_retry_at']
+                continue
+            assert task['next_retry_at'] is None
+            assert task['resend_blocked_reason'] == 'nwt_receipt_check'
+            assert client.post(f'{_TASKS}/resend', json={'trace_id': trace}).raise_for_status().json() == {
+                'queued': [], 'skipped': [{'delivery_id': task['delivery_id'], 'reason': 'nwt_receipt_check'}]}
+            if state == 'partial':
+                result = task['attempts'][0]['nwt_result']
+                assert result['request_id'] == group['request_id'] and result['delivery'] == 'unknown'
+                assert [r['skipped'] for r in result['recipients']] == [False, True]
+        client.put(_GROUPS, json=[{'alias': 'team', 'group_id': 'changed-id'}]).raise_for_status()
+        deadline = time.monotonic() + 5  # 等待一秒退避后的第二次投递。
+        while len(received) < 5 and time.monotonic() < deadline:
+            time.sleep(.02)
+        [retried] = _settled(client, trace, 1)
+        assert retried['delivery_id'] == task['delivery_id'] and retried['status'] == 'transport_acknowledged'
+        assert [a['status'] for a in retried['attempts']] == ['temporary', 'transport_acknowledged']
+        assert len(received) == 5 and all(body['group_id'] == 'snapshot-id' for *_, body in received)
+
+
+
+def test_browser_group_directory_rule_and_partial_disposition(serve, tmp_path):
+    """从浏览器维护群聊通讯录、引用别名并查看不可整群补发的部分结果。"""
+    skipped = _member(skipped=True, submitted=False, acknowledged=False)
+    response = _user_ack(command=3011, transport_acknowledged=False, recipients=[_member(), skipped])
+    with _native(lambda method, path: (200, response)) as (url, received), serve() as client, sync_playwright() as playwright:
+        _login(client, tmp_path)
+        source = _source(client)
+        _add(client, url, enabled=True)
+        browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
+        page = browser.new_page()
+        page.goto(str(client.base_url))
+        page.get_by_label('管理员账号').fill(ACCOUNT['username'])
+        page.get_by_label('密码', exact=True).fill(ACCOUNT['password'])
+        page.get_by_role('button', name='登录', exact=True).click()
+        page.get_by_role('link', name='群聊通讯录', exact=True).click(timeout=4000)
+        page.get_by_role('button', name='添加群聊').click()
+        page.get_by_label('群聊别名').fill('team')
+        page.get_by_label('原始群聊 ID').fill('browser-group-id')
+        page.get_by_role('button', name='保存通讯录').click()
+        expect(page.get_by_text('群聊通讯录已保存')).to_be_visible()
+        expected = [{'alias': 'team', 'group_id': 'browser-group-id'}]
+        assert yaml.safe_load((tmp_path / 'config/gateway.yaml').read_text())['group_chats'] == expected
+        assert client.get(_GROUPS).raise_for_status().json() == expected
+        assert 'group_chats.update' in client.get('/api/admin/audit').raise_for_status().text
+        page.get_by_role('link', name='通知规则', exact=True).click()
+        page.get_by_role('button', name='添加路由规则').click()
+        page.get_by_label('规则标识').fill('team-notify')
+        page.get_by_label('规则来源').select_option(source)
+        page.get_by_label('事件类型', exact=True).fill('gitea.push')
+        page.get_by_role('checkbox', name='合成内网通').check()
+        page.get_by_role('button', name='添加群聊目标').click()
+        page.get_by_label('群聊别名').select_option('team')
+        page.get_by_label('启用此规则').check()
+        page.get_by_role('button', name='保存路由规则').click()
+        expect(page.get_by_text('路由规则已保存')).to_be_visible()
+        trace = _push(client, source).raise_for_status().json()['trace_id']
+        _settled(client, trace, 1)
+        page.get_by_role('link', name='投递记录', exact=True).click()
+        expect(page.get_by_role('heading', name='投递任务 · 群聊部分提交')).to_be_visible()
+        expect(page.get_by_text('请先核对收件侧，不可补发')).to_be_visible()
+        expect(page.get_by_text('browser-group-id', exact=True)).to_be_visible()
+        assert len(received) == 1 and received[0][3]['group_id'] == 'browser-group-id'
+        browser.close()
+
+
+
+def test_pending_nwt_task_does_not_follow_service_address_change(serve, tmp_path):
+    """改群和服务地址不重定向旧任务；改回原服务后，补发只用原群和新凭据。"""
+    response = _user_ack(command=3011, recipients=[_member()])
+    with (_native(lambda method, path: (200, response)) as (old, original),
+          _native(lambda method, path: (200, response)) as (new, moved), serve() as client):
+        _login(client, tmp_path)
+        source = _source(client)
+        channel = _add(client, old, enabled=True)
+        client.put(_GROUPS, json=[{'alias': 'team', 'group_id': 'old-id'}]).raise_for_status()
+        client.put('/api/admin/rules', json=[_nwt_rule(source, channel, [{'kind': 'group_chat', 'alias': 'team'}])]).raise_for_status()
+        scope = {'scope': 'channel', 'key': channel}
+        control = '/api/admin/notification-controls'
+        client.put(control, json=scope | {'mode': 'paused'}).raise_for_status()
+        trace = _push(client, source).raise_for_status().json()['trace_id']
+        _records(client)
+        client.put(_GROUPS, json=[{'alias': 'team', 'group_id': 'new-id'}]).raise_for_status()
+        path = f'{NWT}/{channel}'
+        config = {'type': 'nwt', 'name': '合成内网通', 'enabled': True, 'auth': 'bearer'}
+        client.put(path, json=config | {'url': new, 'token': 'new-endpoint-token'}).raise_for_status()
+        client.put(control, json=scope | {'mode': 'open'}).raise_for_status()
+        [task] = _settled(client, trace, 1)
+        assert (task['status'], task['address'], task['target_id']) == ('permanent', old, 'old-id')
+        assert not original and not moved
+        client.put(path, json=config | {'url': old, 'token': 'rotated-original-token'}).raise_for_status()
+        assert client.post(f'{_TASKS}/resend', json={'trace_id': trace}).raise_for_status().json()['queued'] == [task['delivery_id']]
+        [done] = _settled(client, trace, 1)
+        assert done['status'] == 'transport_acknowledged' and done['delivery_id'] == task['delivery_id']
+        [(_, path, headers, body)] = original
+        assert path == '/send/group' and body['group_id'] == 'old-id' and headers['Authorization'] == 'Bearer rotated-original-token'
+        assert not moved
+
+
+def test_crash_after_group_request_requires_receipt_check(serve, tmp_path):
+    """进程在群请求发出后被终止，重启记录未知而不是生成第二次尝试。"""
+    entered, release = Event(), Event()
+
+    def close_without_result(method, path):
+        """通知测试请求已收到并保留连接，直到网关强停；无业务异常。"""
+        entered.set()
+        release.wait(10)  # 限制失败用例的夹具收尾时间。
+        return None
+
+    with _native(close_without_result) as (url, received):
+        try:
+            with serve(crash=True) as client:
+                _login(client, tmp_path)
+                source = _source(client)
+                channel = _add(client, url, enabled=True)
+                client.put(_GROUPS, json=[{'alias': 'team', 'group_id': 'crash-id'}]).raise_for_status()
+                client.put('/api/admin/rules', json=[_nwt_rule(source, channel, [{'kind': 'group_chat', 'alias': 'team'}])]).raise_for_status()
+                trace = _push(client, source).raise_for_status().json()['trace_id']
+                assert entered.wait(5)
+        finally:
+            release.set()
+        with serve() as client:
+            client.post('/api/login', json=ACCOUNT).raise_for_status()
+            [task] = _settled(client, trace, 1)
+            assert task['status'] == 'unknown' and task['next_retry_at'] is None
+            assert task['resend_blocked_reason'] == 'nwt_receipt_check'
+            [attempt] = task['attempts']
+            assert attempt['nwt_result']['submission'] == 'unknown'
+            assert len(received) == 1

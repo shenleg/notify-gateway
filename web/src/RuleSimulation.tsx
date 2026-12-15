@@ -7,7 +7,7 @@ type Instance = { id: string; name: string; type: string; enabled: boolean; url?
 type History = { trace_id: string; type: string; repository?: string; received_at: string };
 type Plan = {
   reason: string; results: { rule_id: string; reason: string }[];
-  tasks: { rule_id: string; channel_id: string; address: string; message: string; subject?: string }[];
+  tasks: { rule_id: string; channel_id: string; address: string; target_kind?: string; target_id?: string; message: string; subject?: string }[];
 };
 
 /** 用 readDraft 取得未保存表单和 revision 比对预览时效；展示 history 与 channels，错误原地显示。 */
@@ -71,7 +71,7 @@ export function RuleSimulation({ channels, history, readDraft, revision }: {
       </li>)}</ul> : <p>{current.plan.reason}</p>}
       {current.plan.tasks.map((task, index) => <div className="template-result" key={index}>
         <h3>{channels.find(channel => channel.id === task.channel_id)?.name || task.channel_id} · {task.rule_id}</h3>
-        <div>{task.address}</div>
+        <div>{task.target_kind ? `${task.target_kind === 'group' ? '群聊' : '单聊'} ${task.target_id} · ` : ''}{task.address}</div>
         {task.subject && <strong>{task.subject}</strong>}
         <div>{task.message}</div>
       </div>)}

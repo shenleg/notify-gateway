@@ -129,7 +129,8 @@ def process_pending(store: Store) -> None:
                 deliveries.enqueue(db, row['trace_id'], task['channel_id'], task['address'],
                                    task['message'], subject=task['subject'], channel_type=task['channel_type'],
                                    source_id=row['source_id'], event_type=kind, rule_id=task['rule_id'],
-                                   protocol=protocols.get(task['channel_id']), event=envelope)
+                                   protocol=protocols.get(task['channel_id']), event=envelope,
+                                   target_kind=task.get('target_kind'), target_id=task.get('target_id'))
             db.execute('''UPDATE events SET status=?, reason=?, rule_results=?, processed_at=?, outcome=?
                           WHERE trace_id=?''', (plan['status'], plan['reason'],
                        json.dumps(redact(plan['results'], store.sensitive_fields)), processed_at, outcome, row['trace_id']))

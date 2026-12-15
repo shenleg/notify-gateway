@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, JsonValue
 
 from . import channels, conditions, events, smtp, templates
-from .targets import DynamicPerson, FixedPerson, resolve_targets
+from .targets import DynamicPerson, FixedPerson, GroupChat, resolve_targets
 from .config_schema import ConfigError
 from .logs import redact
 
@@ -48,7 +48,7 @@ class Rule(BaseModel, extra='forbid'):
     channel_ids: list[str] = Field(min_length=1)
     template_id: str = ''
     stop: bool = Field(default=False, strict=True)
-    targets: list[FixedPerson | DynamicPerson] | None = Field(default=None, min_length=1)
+    targets: list[FixedPerson | DynamicPerson | GroupChat] | None = Field(default=None, min_length=1)
 
 
 def validate_config(items: list) -> None:
@@ -165,22 +165,34 @@ def evaluate(event: dict, config: dict, *, is_closed=None) -> dict:
                 if not channel or not channel['enabled']:
                     reason += f'，{channel_id} 渠道不存在或未启用'
                     continue
-                recipients = [(channel.get('url') if channel['type'] == 'smtp' else channels.resolve_address(channel), None)]
-                # 兼容旧试算调用的 url 形状；正式 SMTP 配置不接受 url，更不会用服务器作收件人。
-                if channel['type'] == 'smtp' and (rule.targets or 'url' not in channel):
+                kind = channel['type']
+                recipients = [(channel.get('url') if kind == 'smtp' else channels.resolve_address(channel), None, None, None)]
+                # 旧试算支持 SMTP 的 url 形状，正式 SMTP 不允许此字段。
+                if kind == 'nwt' or (kind == 'smtp' and (rule.targets or 'url' not in channel)):
                     recipients = []
                     if not rule.targets:
-                        reason += f'，{channel_id} 未配置个人目标'
-                    for person in people:
-                        if person['status'] != 'mapped':
+                        reason += f'，{channel_id} 未配置通知目标'
+                    for target in people:
+                        if target['status'] != 'mapped':
                             continue
-                        address = person['email']
-                        if not address or not smtp.valid_address(address):
-                            detail = '缺少邮箱' if not address else '邮箱无效'
-                            reason += f"，{channel_id}：{person['name']} {detail}"
+                        if 'group_id' in target:
+                            if kind == 'nwt':
+                                recipients.append((channel['url'], None, 'group', target['group_id']))
                             continue
-                        recipients.append((address, person))
-                for address, person in recipients:
+                        if kind == 'nwt':
+                            account = target['lan_account']
+                            if not account:
+                                reason += f"，{channel_id}：{target['name']} 缺少内网通账号"
+                                continue
+                            recipients.append((channel['url'], target, 'user', account))
+                        else:
+                            address = target['email']
+                            if not address or not smtp.valid_address(address):
+                                detail = '缺少邮箱' if not address else '邮箱无效'
+                                reason += f"，{channel_id}：{target['name']} {detail}"
+                                continue
+                            recipients.append((address, target, None, None))
+                for address, person, target_kind, target_id in recipients:
                     if not address:
                         continue
                     scope = event
@@ -195,14 +207,15 @@ def evaluate(event: dict, config: dict, *, is_closed=None) -> dict:
                         reason += f'，{label} 模板渲染失败：{exc}'
                         continue
                     # 比较渠道实际发出的内容，而非模板标识。
-                    key = (channel_id, address, message)
+                    key = (channel_id, address, target_kind, target_id, message)
                     if key in seen:
                         reason += f'，{channel_id} 重复通知已合并'
                         continue
                     seen.add(key)
                     tasks.append({'rule_id': rule.id, 'channel_id': channel_id, 'channel_type': channel['type'],
                                   'address': address,
-                                  'message': message.body, 'subject': message.subject})
+                                  'message': message.body, 'subject': message.subject,
+                                  **({'target_kind': target_kind, 'target_id': target_id} if target_kind else {})})
             if rule.stop and not rule_closed:
                 outcome, reason = 'stopped', reason + '，停止后续匹配'
             elif blocked == len(rule.channel_ids):
