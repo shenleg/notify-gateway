@@ -12,13 +12,13 @@ type RecordEntry = {
 
 type Delivery = {
   notification_id: string; delivery_id: string; channel_id: string; address: string;
-  message: string; status: string; created_at: string; next_retry_at: string | null;
+  message: string; status: string; control_mode?: string; cancellation_reason?: string | null; created_at: string; next_retry_at: string | null;
   recovery_status?: string | null;
   attempts: { id: number; started_at: string; finished_at: string | null; status: string;
     detail: string | null; http_status: number | null }[];
 };
 const ruleOutcomes: Record<string, string> = {
-  matched: '已匹配', unmatched: '未匹配', filtered: '已过滤', stopped: '匹配后停止',
+  matched: '已匹配', unmatched: '未匹配', filtered: '已过滤', stopped: '匹配后停止', closed: '已关闭通知',
 };
 const eventOutcomes: Record<string, string> = { ...ruleOutcomes, recovery_hold: '恢复后待核对' };
 const outcomes: Record<string, string> = {
@@ -57,6 +57,7 @@ function Deliveries({ entry }: { entry: RecordEntry }) {
       <p>原机可能已发送，不会自动重发。请按投递标识核对接收端记录。</p>
       <button className="plain" disabled={retrying} onClick={() => void retry(task)}>再次尝试此任务</button>
     </>}
+    {task.cancellation_reason && <p>{task.cancellation_reason}</p>}
     <dl>
       <dt>通知标识</dt><dd>{task.notification_id}</dd>
       <dt>投递标识</dt><dd>{task.delivery_id}</dd>

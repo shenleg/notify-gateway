@@ -15,6 +15,8 @@ const actions: Record<string, string> = {
   'rules.update': '保存路由规则',
   'template.create': '新增消息模板', 'template.update': '修改消息模板',
   'retry.update': '修改重试策略',
+  'notification_control.close': '关闭通知', 'notification_control.pause': '暂停投递',
+  'notification_control.open': '开启通知或恢复投递',
   channel_create: '新增渠道', channel_update: '修改渠道', channel_test: '测试发送',
   setup: '初始化网关', login: '登录', logout: '退出', settings: '修改网关名称', log_settings: '修改日志脱敏字段',
   backup: '创建备份', restore: '恢复备份', 'restore.retry': '确认再次尝试恢复的投递任务',
@@ -59,7 +61,13 @@ export function AuditTable() {
     <thead><tr><th>时间</th><th>账号</th><th>操作</th><th>结果</th></tr></thead>
     <tbody>{rows?.map(entry => <tr key={entry.id}>
       <td>{time(entry.time)}</td>
-      <td>{entry.actor}</td><td>{actions[entry.action] || entry.action}</td>
+      <td>{entry.actor}</td><td>{actions[entry.action] || entry.action}
+        {entry.action.startsWith('notification_control.') && entry.details && <>
+          {' · '}{({ global: '全局', source: '事件源', event_type: '事件类型', channel: '渠道', rule: '规则' } as Record<string, string>)[String(entry.details.scope)]}
+          {entry.details.key ? ` · ${entry.details.key}` : ''}
+          {entry.action === 'notification_control.close' && ` · 取消 ${entry.details.cancelled} 个任务`}
+        </>}
+      </td>
       <td className={entry.success ? 'success' : 'failed'}>{entry.success ? '成功' : '失败'}</td>
     </tr>)}</tbody>
   </table>;

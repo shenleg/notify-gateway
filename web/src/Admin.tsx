@@ -5,6 +5,7 @@ import { Channels } from './Channels';
 import { Config } from './Config';
 import { Events } from './Events';
 import { Logs, AuditTable } from './Logs';
+import { NotificationControls } from './NotificationControls';
 import { People } from './People';
 import { Rules } from './Rules';
 import { Sources } from './Sources';
@@ -93,6 +94,7 @@ function Settings({ saved, onSave }: { saved: string; onSave: (name: string) => 
       </form>
       {error && <p role="alert">{error}</p>}
     </section>
+    <NotificationControls onSave={() => setAuditRevision(current => current + 1)} />
     <RetrySettings onSave={() => setAuditRevision(current => current + 1)} />
     <section>
       <h2>操作记录</h2>
