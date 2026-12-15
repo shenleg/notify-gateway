@@ -385,6 +385,47 @@ def test_route_group_alias_and_personal_targets(serve, tmp_path):
 
 
 
+def test_replay_freezes_new_nwt_target_without_marking_it_duplicate(serve, tmp_path):
+    """重放区分同一服务上的新旧群，并在确认后固定新群目标。"""
+    def reply(method, path):
+        """返回合成群聊传输确认；无异常。"""
+        return 200, _user_ack(command=3011, recipients=[_member()])
+
+    with _native(reply) as (url, received), serve() as client:
+        _login(client, tmp_path)
+        source = _source(client)
+        channel = _add(client, url, enabled=True)
+        client.put(_GROUPS, json=[{'alias': 'engineering', 'group_id': 'old-group'}]).raise_for_status()
+        rule = _nwt_rule(source, channel, [{'kind': 'group_chat', 'alias': 'engineering'}])
+        client.put('/api/admin/rules', json=[rule]).raise_for_status()
+        trace = _push(client, source, payload=_PUSH).raise_for_status().json()['trace_id']
+        [original] = _settled(client, trace, 1)
+        route = f'/api/admin/events/{trace}/replay'
+        [same] = client.post(route + '/preview').raise_for_status().json()['tasks']
+        assert same['potential_duplicate'] and same['target_id'] == 'old-group'
+
+        control = '/api/admin/notification-controls'
+        scope = {'scope': 'rule', 'key': rule['id']}
+        client.put(control, json=scope | {'mode': 'paused'}).raise_for_status()
+        client.put(_GROUPS, json=[{'alias': 'engineering', 'group_id': 'new-group'}]).raise_for_status()
+        preview = client.post(route + '/preview').raise_for_status().json()
+        [new] = preview['tasks']
+        assert not new['potential_duplicate'] and new['target_id'] == 'new-group'
+        [delivery_id] = client.post(route + '/confirm', json={
+            'preview_token': preview['preview_token'],
+        }).raise_for_status().json()['delivery_ids']
+        assert len(received) == 1
+        client.put(_GROUPS, json=[{'alias': 'engineering', 'group_id': 'later-group'}]).raise_for_status()
+        client.put(control, json=scope | {'mode': 'open'}).raise_for_status()
+        tasks = _settled(client, trace, 2)
+        assert next(t for t in tasks if t['delivery_id'] == original['delivery_id']) == original
+        assert next(t for t in tasks if t['delivery_id'] == delivery_id)['target_id'] == 'new-group'
+        assert [(path, body['group_id']) for _, path, _, body in received] == [
+            ('/send/group', 'old-group'), ('/send/group', 'new-group'),
+        ]
+
+
+
 def test_formal_group_retry_requires_proof_of_no_submission(serve, tmp_path):
     """已部分提交、已入队未确认、断连都不自动重发；无路由可重试原群 ID。"""
     group = _user_ack(command=3011, transport_acknowledged=False)
