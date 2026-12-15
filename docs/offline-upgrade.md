@@ -8,7 +8,7 @@
 
 ```sh
 old=d4352e334f7dbc94ee4a9b3946a8498b02529490
-new=6d2a0cd8cc9ad9181404233b2038c238935da59a
+new=dd83ce6c02f6bd231e0d1acf9fc03dd946641b8d
 staging=$(mktemp -d)
 for rev in "$old" "$new"; do
   (set -eu
