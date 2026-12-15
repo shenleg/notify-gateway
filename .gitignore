@@ -10,8 +10,7 @@ web/dist/
 .DS_Store
 .claude/worktrees/
 
-# 本地规格留底与交付产物
-/.scratch/
+# 本地离线交付产物
 /dist/
 
 # 宿主机数据、凭据和离线交付包
