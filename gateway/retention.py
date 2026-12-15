@@ -56,7 +56,8 @@ def _prune(db: sqlite3.Connection, cutoff: str) -> tuple[int, ...]:
           AND NOT EXISTS (
               SELECT 1 FROM notifications n JOIN deliveries d USING (notification_id)
               WHERE n.trace_id=e.trace_id AND (
-                  d.status NOT IN ('success', 'failed', 'permanent', 'cancelled')
+                  (d.status NOT IN ('success', 'failed', 'permanent', 'cancelled', 'transport_acknowledged', 'partial')
+                   AND NOT (d.channel_type='nwt' AND d.status='unknown' AND d.next_retry_at IS NULL))
                   OR d.next_retry_at IS NOT NULL OR d.created_at >= ?
                   OR EXISTS (SELECT 1 FROM attempts a WHERE a.delivery_id=d.delivery_id
                              AND (a.finished_at IS NULL OR a.finished_at >= ? OR a.started_at >= ?))

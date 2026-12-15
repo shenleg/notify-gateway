@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 export const deliveryStatus: Record<string, string> = {
   pending: '待发送', sending: '发送中', success: '发送成功', unknown: '结果未知',
+  transport_acknowledged: '传输已确认（送达未验证）', partial: '群聊部分提交', rejected: '请求被拒绝',
   permanent: '永久失败', temporary: '暂时失败', connection_error: '连接失败', failed: '最终失败',
   cancelled: '已取消', canceled: '已取消', recovery_hold: '恢复后待核对',
 };

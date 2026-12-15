@@ -1,6 +1,8 @@
 """持久化通知、投递任务和投递尝试；任务快照不包含凭据。"""
 
+import json
 import sqlite3
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from uuid import uuid4
@@ -8,7 +10,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import webhook
+from . import nwt, webhook
 from .delivery_result import SendResult
 from .notification_controls import control_predicate, delivery_mode
 from .store import Store
@@ -71,6 +73,9 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
     if 'body' not in columns:
         db.execute('ALTER TABLE deliveries ADD COLUMN body BLOB')
         db.execute('ALTER TABLE deliveries ADD COLUMN body_format TEXT')
+    if 'target_kind' not in columns:
+        db.execute('ALTER TABLE deliveries ADD COLUMN target_kind TEXT')
+        db.execute('ALTER TABLE deliveries ADD COLUMN target_id TEXT')
     if 'recovery_status' not in columns:
         db.execute('ALTER TABLE deliveries ADD COLUMN recovery_status TEXT')
     for name, kind in {'source_id': 'TEXT', 'event_type': 'TEXT',
@@ -90,17 +95,21 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
     db.execute('''CREATE TABLE IF NOT EXISTS attempts (
         id INTEGER PRIMARY KEY, delivery_id TEXT NOT NULL, started_at TEXT NOT NULL,
         finished_at TEXT, status TEXT NOT NULL, detail TEXT, http_status INTEGER)''')
+    if 'nwt_result' not in {row['name'] for row in db.execute('PRAGMA table_info(attempts)')}:
+        db.execute('ALTER TABLE attempts ADD COLUMN nwt_result TEXT')
     db.execute('CREATE INDEX IF NOT EXISTS task_attempts ON attempts(delivery_id)')
     # 单进程启动时已无活跃请求；不能把上次未记下结果的尝试当成未发送或已成功。
-    interrupted = db.execute("SELECT delivery_id FROM deliveries WHERE status='sending'").fetchall()
+    interrupted = db.execute("SELECT delivery_id, channel_type FROM deliveries WHERE status='sending'").fetchall()
     for row in interrupted:
-        finish(db, row['delivery_id'], SendResult('unknown', '上次发送中断，未能确认结果'), store)
+        result_type = nwt.SendResult if row['channel_type'] == 'nwt' else SendResult
+        finish(db, row['delivery_id'], result_type('unknown', '上次发送中断，未能确认结果'), store)
 
 
 def enqueue(db: sqlite3.Connection, trace_id: str, channel_id: str, address: str, message: str,
             subject: str | None = None, *, source_id: str, event_type: str, rule_id: str,
-            channel_type: str, protocol: dict | None = None, event: dict | None = None) -> None:
-    """在 db 内为 trace_id 固定渠道、地址、内容、策略归属及可选 Webhook 正文快照；无返回值，写入失败透传。"""
+            channel_type: str, protocol: dict | None = None, event: dict | None = None,
+            target_kind: nwt.TargetKind | None = None, target_id: str | None = None) -> None:
+    """在 db 内为 trace_id 固定渠道、地址、内容、策略归属及可选原始内网通目标或 Webhook 正文；无返回值，写入失败透传。"""
     notification_id, delivery_id = uuid4().hex, uuid4().hex
     body = body_format = None
     if protocol is not None:
@@ -113,13 +122,13 @@ def enqueue(db: sqlite3.Connection, trace_id: str, channel_id: str, address: str
             # 保留任务以便追踪固定原因；缺字段不触发 HTTP，亦不回滚其他任务。
             pass
     db.execute('INSERT INTO notifications(notification_id,trace_id,target) VALUES (?,?,?)',
-               (notification_id, trace_id, address))
+               (notification_id, trace_id, target_id if target_id is not None else address))
     db.execute('''INSERT INTO deliveries
                   (delivery_id,notification_id,channel_id,channel_type,address,message,subject,created_at,
-                   source_id,event_type,rule_id,body,body_format)
-                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                   source_id,event_type,rule_id,body,body_format,target_kind,target_id)
+                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                (delivery_id, notification_id, channel_id, channel_type, address, message, subject,
-                datetime.now(UTC).isoformat(), source_id, event_type, rule_id, body, body_format))
+                datetime.now(UTC).isoformat(), source_id, event_type, rule_id, body, body_format, target_kind, target_id))
 
 
 def claim(db: sqlite3.Connection) -> tuple[dict | None, float | None]:
@@ -139,22 +148,29 @@ def claim(db: sqlite3.Connection) -> tuple[dict | None, float | None]:
             return None, delay
         delivery_id = pending['delivery_id']
     task = db.execute("""UPDATE deliveries SET status='sending', next_retry_at=NULL WHERE delivery_id=?
-                         RETURNING delivery_id, notification_id, channel_id, channel_type, address, message, subject, body, body_format""",
+                         RETURNING delivery_id, notification_id, channel_id, channel_type, address, message, subject, body, body_format, target_kind, target_id""",
                       (delivery_id,)).fetchone()
     db.execute("INSERT INTO attempts(delivery_id, started_at, status) VALUES (?, ?, 'sending')",
                (delivery_id, now.isoformat()))
     return dict(task), None
 
 
-def finish(db: sqlite3.Connection, delivery_id: str, result: SendResult, store: Store) -> None:
+def finish(db: sqlite3.Connection, delivery_id: str, result: SendResult | nwt.SendResult, store: Store) -> None:
     """在 db 结算 delivery_id 的结果 result，按 store 有效策略安排下一次尝试；存储错误透传。"""
     now = datetime.now(UTC)
-    db.execute('''UPDATE attempts SET finished_at=?, status=?, detail=?, http_status=?
+    native = isinstance(result, nwt.SendResult)
+    facts = json.dumps(asdict(result)) if native else None
+    db.execute('''UPDATE attempts SET finished_at=?, status=?, detail=?, http_status=?, nwt_result=?
                   WHERE delivery_id=? AND status='sending' ''',
-               (now.isoformat(), result.status, result.detail, result.http_status, delivery_id))
+               (now.isoformat(), result.status, result.detail, result.http_status, facts, delivery_id))
     due = None
     status = result.status
-    if status in _RETRYABLE:
+    if native and status == 'rejected':
+        status = 'permanent' if result.submission == 'none' else 'unknown'
+    # 原生发送没有请求幂等性；只有明确未提交的可恢复结果才允许再次 POST。
+    retryable = (status in ('temporary', 'connection_error') and result.submission == 'none'
+                 if native else status in _RETRYABLE)
+    if retryable:
         # 恢复确认只授权一次请求，即使请求中断也不能用普通重启策略再次发出。
         recovered = db.execute('SELECT recovery_status,suppress_retry FROM deliveries WHERE delivery_id=?', (delivery_id,)).fetchone()
         if recovered['recovery_status'] is None and not recovered['suppress_retry']:
@@ -191,7 +207,9 @@ def _recovery_retry(request: Request, delivery_id: str, choice: _RecoveryChoice)
             raise HTTPException(409, '此投递任务的通知已关闭')
         # 按投递标识原子领取确认，避免重复点击或并发请求多次入队。
         selected = db.execute("""UPDATE deliveries SET status='pending'
-                                 WHERE delivery_id=? AND status='recovery_hold'""", (delivery_id,))
+                                 WHERE delivery_id=? AND status='recovery_hold'
+                                 AND NOT (channel_type='nwt' AND recovery_status IN
+                                          ('sending','unknown','partial','transport_acknowledged'))""", (delivery_id,))
         if not selected.rowcount:
             raise HTTPException(409, '只能再次尝试恢复后待核对的投递任务')
         Store.audit(db, request.state.actor, 'restore.retry')

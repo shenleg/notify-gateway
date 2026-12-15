@@ -5,7 +5,7 @@ import { deliveryStatus, eventOutcome } from './RecordFilters';
 
 export type DeliveryRecord = {
   delivery_id: string; notification_id: string; channel_id: string; trace_id: string;
-  address: string; message: string; subject?: string | null; status: string; next_retry_at: string | null;
+  address: string; target_kind?: string | null; target_id?: string | null; message: string; subject?: string | null; status: string; next_retry_at: string | null;
 };
 type Step = {
   kind: string; time: string | null; rule_id?: string; outcome?: string; reason?: string; count?: number;
@@ -60,7 +60,8 @@ export function TraceTimeline({ path, onClose }: { path: string; onClose: () => 
       {!result.deliveries.length && <p>未生成投递任务</p>}
       {result.deliveries.map(task => <details key={task.delivery_id} className="delivery">
         <summary>渲染内容 · {task.channel_id} · {deliveryStatus[task.status] ?? task.status}</summary>
-        <dl><dt>投递标识</dt><dd>{task.delivery_id}</dd><dt>接收地址</dt><dd>{task.address}</dd>
+        <dl><dt>投递标识</dt><dd>{task.delivery_id}</dd><dt>{task.target_kind ? '服务地址' : '接收地址'}</dt><dd>{task.address}</dd>
+          {task.target_kind && <><dt>{task.target_kind === 'group' ? '原始群聊 ID' : '原始用户 ID'}</dt><dd>{task.target_id}</dd></>}
           {task.next_retry_at && <><dt>下次重试</dt><dd>{displayTime(task.next_retry_at)}</dd></>}
           {task.subject && <><dt>消息主题</dt><dd>{task.subject}</dd></>}
           <dt>消息正文</dt><dd className="delivery-message">{task.message}</dd></dl>

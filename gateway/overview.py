@@ -50,7 +50,7 @@ def _channel_status(db, channel):
                                ORDER BY a.finished_at DESC, a.id DESC LIMIT 1''', args).fetchone()
         if recent:
             observed_at = recent['finished_at']
-            status = {'success': 'ok', 'unknown': 'unknown'}.get(recent['status'], 'error')
+            status = {'success': 'ok', 'unknown': 'unknown', 'transport_acknowledged': 'unknown'}.get(recent['status'], 'error')
         else:
             status = 'unobserved'
     return {'id': channel['id'], 'name': channel['name'], 'status': status, 'observed_at': observed_at}

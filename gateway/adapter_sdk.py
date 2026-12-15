@@ -9,7 +9,7 @@ from pathlib import Path
 from runpy import run_path
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, Field, JsonValue, model_validator
+from pydantic import BaseModel, Field, JsonValue, ValidationError, model_validator
 
 
 Text = Annotated[str, Field(pattern=r'\S')]
@@ -161,6 +161,18 @@ def discover[M: Manifest](root: Path, schema: type[M], entry: str,
         return {}, {}
     except OSError:
         return {}, {root.name: '无法读取适配器目录'}
+    return _discover(folders, schema, entry, reserved)
+
+
+def load_adapter[M: Manifest](folder: Path, schema: type[M], entry: str,
+                              reserved: set[str]) -> tuple[Adapter[M] | None, str | None]:
+    """按 schema、入口名 entry 和保留标识校验单个受信目录 folder，返回扩展或安全错误。"""
+    loaded, errors = _discover([folder], schema, entry, reserved, detailed=True)
+    return next(iter(loaded.values()), None), errors.get(folder.name)
+
+
+def _discover[M: Manifest](folders: list[Path], schema: type[M], entry: str,
+                           reserved: set[str], *, detailed: bool = False) -> tuple[dict[str, Adapter[M]], dict[str, str]]:
     errors = {}
     candidates = {}
     # 先核对全部身份再执行代码。不能让先扫描到的同名副本拿到既有实例的凭据。
@@ -170,6 +182,14 @@ def discover[M: Manifest](root: Path, schema: type[M], entry: str,
                 continue
             manifest = schema.model_validate_json((folder / 'manifest.json').read_bytes())
             json.dumps(manifest.example, allow_nan=False)
+        except ValidationError as exc:
+            problem = '清单缺失或格式错误'
+            if detailed:
+                issue = exc.errors(include_input=False, include_context=False, include_url=False)[0]
+                path = '.'.join(map(str, issue['loc'])) or 'manifest.json'
+                problem = f'{problem}：{path} ({issue["type"]})'
+            errors[folder.name] = problem
+            continue
         except (ValueError, OSError, RecursionError):
             errors[folder.name] = '清单缺失或格式错误'
             continue
@@ -194,7 +214,12 @@ def discover[M: Manifest](root: Path, schema: type[M], entry: str,
             if missing:
                 errors[folder.name] = f'{key} 缺少依赖：{", ".join(missing)}'
                 continue
-            module = run_path(str(folder / 'adapter.py'), run_name=f'_{entry}_{key}')
+            entry_file = folder / 'adapter.py'
+            # run_path 也接受目录；入口必须是文件，不能走目录导入分支。
+            if not entry_file.is_file():
+                errors[folder.name] = f'{key} 加载失败，adapter.py 必须是 Python 源文件'
+                continue
+            module = run_path(str(entry_file), run_name=f'_{entry}_{key}')
             handler = module.get(entry)
             try:
                 signature(handler).bind(None)
