@@ -1,9 +1,10 @@
 // 管理首登推送示例与有序路由规则；凭据仍由事件源和投递渠道页面维护。
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
+import { GiteaExamples } from './GiteaExamples';
 
 type Instance = { id: string; name: string; type: string; enabled: boolean; url?: string };
-type Template = { id: string; name: string };
+type Template = { id: string; name: string; event_type?: string };
 type PushRule = { template_id?: string; enabled: boolean; source_id: string; repository: string; branch: string; channel_id: string };
 type Route = {
   id: string; enabled: boolean; source_id: string; event_type: string;
@@ -61,6 +62,13 @@ function OrderedRules({ sources, channels, templates, initial }: {
       <pre>{'{"not": {"field": "actor", "op": "regex", "value": "-bot$"}}'}</pre>
     </details>
     <form onSubmit={event => { event.preventDefault(); void save(); }}>
+      <GiteaExamples templates={templates} add={example => {
+        let id = example.id;
+        for (let suffix = 2; routes.some(route => route.id === id); suffix++) id = `${example.id}-${suffix}`;
+        edit([...routes, { ...emptyRoute, id, event_type: example.event_type, template_id: example.id,
+          conditions: JSON.stringify({ field: 'repository', op: 'eq', value: '组织名/仓库名' }, null, 2),
+          key: sequence.current++ }]);
+      }} />
       {routes.map((route, index) => {
         const change = (values: Partial<Draft>) => edit(routes.map(item => item.key === route.key ? { ...item, ...values } : item));
         return <fieldset className="route-card" key={route.key} disabled={busy}>
@@ -74,7 +82,8 @@ function OrderedRules({ sources, channels, templates, initial }: {
             <label>事件类型<input required value={route.event_type} placeholder="gitea.push" onChange={e => change({ event_type: e.target.value })} /></label>
             <label>消息模板<select value={route.template_id} onChange={e => change({ template_id: e.target.value })}>
               <option value="">按事件类型选用默认模板</option>
-              {templates.filter(t => t.id !== 'gitea-push' || route.event_type === 'gitea.push')
+              {templates.filter(t => !(t.event_type || t.id === 'gitea-push') ||
+                route.event_type === (t.event_type || 'gitea.push'))
                 .map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select></label>
           </div>
@@ -163,7 +172,7 @@ export function Rules() {
       <label>消息模板<select value={rule.template_id || ''} disabled={busy}
         onChange={e => setRule({ ...rule, template_id: e.target.value })}>
         <option value="">自动选择</option>
-        {templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+        {templates.filter(t => !t.event_type).map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
       </select></label>
       <label className="rule-enable"><input type="checkbox" checked={rule.enabled} disabled={busy}
         onChange={e => setRule({ ...rule, enabled: e.target.checked })} />启用规则</label>

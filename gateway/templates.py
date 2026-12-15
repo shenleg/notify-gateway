@@ -8,7 +8,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, ValidationError
 
-from . import template_text
+from . import gitea_examples, template_text
 from .config_schema import ConfigError
 from .template_text import TemplateError
 
@@ -26,6 +26,7 @@ _BUILTINS = [
     {'id': 'gitea-comment', 'name': '评论提醒', 'body': '{{ actor }} 在 {{ repository }} 中评论：{{ data.comment.body }}'},
     {'id': 'event-summary', 'name': '通用事件摘要',
      'body': '{{ type }} · {{ actor | default("未知操作人") }} · {{ event_id }}'},
+    *gitea_examples.template_examples(),
 ]
 
 # 正文上限容纳多段通知，限制每次预览和配置校验的解析开销。
@@ -182,6 +183,17 @@ _SAMPLES = {
     },
     'event-summary': _SAMPLE | {'type': 'build.failed', 'event_id': 'build:42', 'data': {'build': 42}},
 }
+
+
+for _item in _BUILTINS:
+    if _kind := _item.get('event_type'):
+        _object = 'pull_request' if _kind.startswith('gitea.pull_request.') else 'issue'
+        _example = {'number': 9, 'title': '修复存档',
+                    'html_url': f"https://git.example/lab/game/{'pulls' if _object == 'pull_request' else 'issues'}/9"}
+        _SAMPLES[_item['id']] = _SAMPLE | {
+            'type': _kind, 'event_id': _kind + ':sample', 'repository': 'lab/game',
+            'data': {_object: _example, 'author': 'alice', 'assignees': ['bob', 'carol']},
+        }
 
 
 @admin.get('/samples')

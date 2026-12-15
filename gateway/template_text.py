@@ -16,7 +16,7 @@ _MAX_LENGTH = 65536
 _MAX_WORK = 1000000
 _NAME = r'[a-zA-Z][a-zA-Z0-9_]*'
 _PATH = rf'{_NAME}(?:\.(?:{_NAME}|[0-9]{{1,6}}))*'
-_FILTER = re.compile(r'''\s*\|\s*(?:(upper|lower|trim)|(default|date)\((["'])(.*?)\3\))''')
+_FILTER = re.compile(r'''\s*\|\s*(?:(upper|lower|trim)|(default|date|join)\((["'])(.*?)\3\))''')
 
 
 @dataclass
@@ -112,6 +112,12 @@ def _value(node, scope, charge):
         if op == 'default':
             if value is None or value == '':
                 value = arg
+        elif op == 'join':
+            if isinstance(value, list) and all(isinstance(item, str) for item in value):
+                charge(node, sum(map(len, value)) + len(arg) * len(value))
+                value = arg.join(value)
+            elif not isinstance(value, str):
+                raise TemplateError(node.location + node.text + ' 需要字符串列表')
         elif value is not None:
             if not isinstance(value, str):
                 raise TemplateError(node.location + node.text + ' 需要字符串')

@@ -36,6 +36,94 @@ class _Push(BaseModel):
     commits: list[_Commit] | None = None
 
 
+PR_OPENED = 'gitea.pull_request.opened'
+PR_CLOSED = 'gitea.pull_request.closed'
+PR_REOPENED = 'gitea.pull_request.reopened'
+PR_MERGED = 'gitea.pull_request.merged'
+ISSUE_OPENED = 'gitea.issue.opened'
+ISSUE_CLOSED = 'gitea.issue.closed'
+ISSUE_ASSIGNED = 'gitea.issue.assigned'
+
+
+class _Item(BaseModel):
+    id: int = Field(strict=True, gt=0)
+    number: int = Field(strict=True, gt=0)
+    title: str = Field(pattern=r'\S')
+    html_url: str = Field(pattern=r'^https?://[^\s]+$')
+    user: _Sender
+    created_at: str | None = None
+    updated_at: str | None = None
+    closed_at: str | None = None
+
+
+class _PullRequest(_Item):
+    merged: bool | None = Field(default=None, strict=True)
+    merged_at: str | None = None
+    merge_commit_sha: str | None = None
+
+
+class _Change(BaseModel):
+    repository: _Repository
+    sender: _Sender
+    action: str
+
+
+class _PullChange(_Change):
+    pull_request: _PullRequest
+
+
+class _Issue(_Item):
+    assignees: list[_Sender] | None = None
+
+
+class _IssueChange(_Change):
+    issue: _Issue
+
+
+def _issue(kind: str, payload: dict) -> dict:
+    change = _IssueChange(**payload)
+    issue = change.issue
+    # assignee 只是兼容首项；整组 assignees 是当前快照，不代表本次新增的人员。
+    accounts = [user.login for user in issue.assignees or []]
+    if kind == 'issues' and change.action == 'opened':
+        event = _transition(change, issue, ISSUE_OPENED, issue.created_at)
+    elif kind == 'issues' and change.action == 'closed':
+        event = _transition(change, issue, ISSUE_CLOSED, issue.closed_at or issue.updated_at)
+    elif kind == 'issue_assign' and change.action == 'assigned':
+        event = _transition(change, issue, ISSUE_ASSIGNED, issue.updated_at, sorted(accounts))
+    else:
+        raise HTTPException(422, '不支持此 Issue 操作')
+    event['data']['assignees'] = accounts
+    return event
+
+
+def _pull_request(payload: dict) -> dict:
+    change = _PullChange(**payload)
+    pr = change.pull_request
+    if change.action == 'closed' and pr.merged is True:
+        return _transition(change, pr, PR_MERGED, pr.merged_at, pr.merge_commit_sha)
+    if change.action == 'closed' and pr.merged is False:
+        return _transition(change, pr, PR_CLOSED, pr.closed_at or pr.updated_at)
+    if change.action == 'opened' and not pr.merged:
+        return _transition(change, pr, PR_OPENED, pr.created_at)
+    if change.action == 'reopened' and not pr.merged:
+        return _transition(change, pr, PR_REOPENED, pr.updated_at)
+    raise HTTPException(422, '不支持此 PR 操作或合并状态不明确')
+
+
+def _transition(change: _Change, item: _Item, kind: str, when: str | None, detail=None) -> dict:
+    # 创建只发生一次。其余操作缺少变化 ID，尽量区分同一对象的多次状态循环；
+    # 同人同秒且业务事实相同的操作与换 UUID 的历史重投无法可靠区分。
+    identity = [change.repository.id, item.id]
+    if change.action != 'opened':
+        identity.extend([when, change.sender.login, detail])
+    return {
+        'event_id': kind + ':' + hashlib.sha256(json.dumps(identity).encode()).hexdigest(),
+        'type': kind, 'actor': change.sender.login, 'repository': change.repository.full_name,
+        'occurred_at': when, 'data': change.model_dump() | {'author': item.user.login},
+    }
+
+
 def parse(headers: Mapping[str, str], body: bytes, secret: str) -> dict:
     """按实例 secret 验证原始 body 和协议头，返回业务事件；认证或解析失败抛出 HTTPException。"""
     expected = hmac.digest(secret.encode(), body, 'sha256').hex()
@@ -44,12 +132,18 @@ def parse(headers: Mapping[str, str], body: bytes, secret: str) -> dict:
         raise HTTPException(401, '验签失败')
     if headers.get('content-type', '').partition(';')[0].strip().lower() != 'application/json':
         raise HTTPException(415, '请使用 application/json')
-    if headers.get('x-gitea-event-type') != 'push':
-        raise HTTPException(422, '不支持此 Gitea 事件类型')
+    kind = headers.get('x-gitea-event-type')
     try:
-        push = _Push(**json.loads(body))
+        payload = json.loads(body)
+        if kind in ('issues', 'issue_assign'):
+            return _issue(kind, payload)
+        if kind == 'pull_request':
+            return _pull_request(payload)
+        if kind != 'push':
+            raise HTTPException(422, '不支持此 Gitea 事件类型')
+        push = _Push(**payload)
     except (ValueError, TypeError, RecursionError):
-        raise HTTPException(422, 'Push 报文格式错误') from None
+        raise HTTPException(422, 'Gitea 报文格式错误') from None
 
     # 原生 Push 没有独立变化 ID；历史重投会换投递 UUID。只能标识 ref 迁移，
     # 回退后再次发生完全相同的迁移与历史重投无法可靠区分。

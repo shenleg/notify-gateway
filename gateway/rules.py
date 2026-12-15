@@ -92,10 +92,11 @@ def check_bindings(config: dict, db: sqlite3.Connection) -> None:
         template_id = item.get('template_id')
         path = f'rules[{i}].template_id'
         try:
-            templates.resolve(config, template_id)
+            template = templates.resolve(config, template_id)
         except templates.TemplateError as exc:
             raise ConfigError(f'{path}：{exc}') from None
-        if template_id == 'gitea-push' and item['event_type'] != 'gitea.push':
+        required_type = 'gitea.push' if template_id == 'gitea-push' else template.get('event_type')
+        if required_type and item['event_type'] != required_type:
             raise ConfigError(f'{path}：模板不适用于此事件类型')
     if 'push_rule' in config:
         rule = PushRule.model_validate(config['push_rule'])

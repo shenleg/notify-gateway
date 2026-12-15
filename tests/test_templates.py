@@ -66,6 +66,13 @@ def test_builtin_examples(serve, tmp_path):
             'gitea-review': 'alice 更新了评审：整理关卡资源\n可合并',
             'gitea-comment': 'alice 在 lab/game 中评论：请核对日志',
             'event-summary': 'build.failed · alice · build:42',
+            'gitea-pull-request-opened': '【PR 创建】alice · lab/game #9 修复存档\nhttps://git.example/lab/game/pulls/9',
+            'gitea-pull-request-closed': '【PR 关闭】alice · lab/game #9 修复存档\nhttps://git.example/lab/game/pulls/9',
+            'gitea-pull-request-reopened': '【PR 重新打开】alice · lab/game #9 修复存档\nhttps://git.example/lab/game/pulls/9',
+            'gitea-pull-request-merged': '【PR 合并】alice · lab/game #9 修复存档\nhttps://git.example/lab/game/pulls/9',
+            'gitea-issue-opened': '【Issue 创建】alice · lab/game #9 修复存档\nhttps://git.example/lab/game/issues/9',
+            'gitea-issue-closed': '【Issue 关闭】alice · lab/game #9 修复存档\n创建人：alice\nhttps://git.example/lab/game/issues/9',
+            'gitea-issue-assigned': '【Issue 指派】alice · lab/game #9 修复存档\n当前被指派人：bob、carol\nhttps://git.example/lab/game/issues/9',
         }
         assert samples.keys() == {item['id'] for item in library} == expected.keys()
         for item in library:
