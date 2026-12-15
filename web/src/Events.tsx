@@ -13,20 +13,35 @@ type RecordEntry = {
 type Delivery = {
   notification_id: string; delivery_id: string; channel_id: string; address: string;
   message: string; status: string; created_at: string; next_retry_at: string | null;
+  recovery_status?: string | null;
   attempts: { id: number; started_at: string; finished_at: string | null; status: string;
     detail: string | null; http_status: number | null }[];
 };
 const ruleOutcomes: Record<string, string> = {
   matched: '已匹配', unmatched: '未匹配', filtered: '已过滤', stopped: '匹配后停止',
 };
+const eventOutcomes: Record<string, string> = { ...ruleOutcomes, recovery_hold: '恢复后待核对' };
 const outcomes: Record<string, string> = {
   pending: '待发送', sending: '发送中', success: '发送成功', unknown: '结果未知',
   permanent: '永久失败', temporary: '暂时失败', connection_error: '连接失败', failed: '最终失败',
+  cancelled: '已取消', recovery_hold: '恢复后待核对',
 };
 
 function Deliveries({ entry }: { entry: RecordEntry }) {
   const [tasks, setTasks] = useState<Delivery[]>();
   const [error, setError] = useState('');
+  const [retrying, setRetrying] = useState(false);
+  async function retry(task: Delivery) {
+    if (!window.confirm(`再次尝试投递 ${task.delivery_id}？原机可能已发送，请先核对接收端记录。`)) return;
+    setRetrying(true);
+    setError('');
+    try {
+      await api(`admin/deliveries/${encodeURIComponent(task.delivery_id)}/recovery-retry`, 'POST', { confirm: true });
+      setTasks(current => current?.map(item => item.delivery_id === task.delivery_id ?
+        { ...item, status: 'pending' } : item));
+    } catch (err) { setError((err as Error).message); }
+    finally { setRetrying(false); }
+  }
   useEffect(() => {
     let disposed = false;
     api<Delivery[]>('admin/deliveries?trace_id=' + encodeURIComponent(entry.trace_id))
@@ -34,10 +49,14 @@ function Deliveries({ entry }: { entry: RecordEntry }) {
       .catch(err => { if (!disposed) setError(err.message); });
     return () => { disposed = true; };
   }, [entry]);
-  if (error) return <p role="alert">{error}</p>;
-  if (!tasks) return <p>正在加载投递记录…</p>;
-  return tasks.map(task => <div key={task.delivery_id} className="delivery">
-    <h3>投递任务 · {outcomes[task.status]}</h3>
+  if (!tasks) return error ? <p role="alert">{error}</p> : <p>正在加载投递记录…</p>;
+  return <>{error && <p role="alert">{error}</p>}{tasks.map(task => <div key={task.delivery_id} className="delivery">
+    <h3>投递任务 · {outcomes[task.status] || task.status}</h3>
+    {task.recovery_status && <p>备份时：{outcomes[task.recovery_status] || task.recovery_status}。</p>}
+    {task.status === 'recovery_hold' && <>
+      <p>原机可能已发送，不会自动重发。请按投递标识核对接收端记录。</p>
+      <button className="plain" disabled={retrying} onClick={() => void retry(task)}>再次尝试此任务</button>
+    </>}
     <dl>
       <dt>通知标识</dt><dd>{task.notification_id}</dd>
       <dt>投递标识</dt><dd>{task.delivery_id}</dd>
@@ -56,7 +75,7 @@ function Deliveries({ entry }: { entry: RecordEntry }) {
       {attempt.detail && attempt.detail !== outcomes[attempt.status] && ` · ${attempt.detail}`}
       {attempt.http_status && ` · HTTP ${attempt.http_status}`}
     </p>)}
-  </div>);
+  </div>)}</>;
 }
 
 /** 返回事件列表及业务详情，无需参数；管理接口不可用时保留已加载记录并提示。 */
@@ -87,7 +106,7 @@ export function Events() {
     {entries.map(entry => <article key={entry.trace_id}>
       <div className="source-heading">
         <h3>{entry.repository || entry.type}</h3>
-        <span>{ruleOutcomes[entry.status] || '待处理'}</span>
+        <span>{eventOutcomes[entry.status] || '待处理'}</span>
       </div>
       <div>{names[entry.source_id] || entry.source_id} · {entry.actor || '未知操作人'}{entry.repository && ` · ${entry.branch || entry.data.ref}`}</div>
       <p>接收于 {new Date(entry.received_at).toLocaleString('zh-CN')} · 重复上报 {entry.duplicates} 次</p>
