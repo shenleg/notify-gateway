@@ -209,31 +209,41 @@ def send_once(store: Store, *, channel_id: str, address: str, message: str,
                              notification_id=notification_id, delivery_id=delivery_id)
 
 
-@admin.post('/test')
-def _test(request: Request, target: _TestTarget):
-    store = request.app.state.store
-    channel = _find(store.read_config(), target.channel_id)
+def send_test(store: Store, *, target_channel_id: str, message: str, actor: str, action: str,
+              address: str | None = None, subject: str | None = None) -> SendResult:
+    """仅向显式测试目标发送 message 和可选 subject，返回脱敏结果并为 actor 审计 action。
+
+    SMTP 必须另行指定 address；Webhook 只使用实例端点。目标错误抛出 HTTPException，数据库错误透传。
+    """
+    channel = _find(store.read_config(), target_channel_id)
     if not channel or not channel['enabled']:
         raise HTTPException(422, '请选择已启用的测试目标')
     if channel['type'] == 'smtp':
-        if not target.address or not smtp.valid_address(target.address):
+        if not address or not smtp.valid_address(address):
             raise HTTPException(422, '请填写单个测试收件邮箱')
-        address = target.address
-    else:
-        if 'address' in target.model_fields_set:
+    elif channel['type'] == 'webhook':
+        if address is not None:
             raise HTTPException(422, 'Webhook 测试仅使用配置的端点')
         address = channel['url']
-    result = send_once(store, channel_id=target.channel_id, address=address,
-                       subject='通知网关测试消息', message='通知网关测试消息',
-                       notification_id=uuid4().hex, delivery_id=uuid4().hex)
+    else:
+        raise HTTPException(422, '不支持此渠道的测试目标')
+    result = send_once(store, channel_id=target_channel_id, address=address,
+                       message=message, subject=subject, notification_id=uuid4().hex, delivery_id=uuid4().hex)
     with store.transaction() as db:
         # 测试不进入正式事件或投递队列，也不改变正式投递的统计结果。
         db.execute('''INSERT INTO channel_tests(time, channel_id, name, status, detail, http_status)
                       VALUES (?, ?, ?, ?, ?, ?)''',
-                   (datetime.now(UTC).isoformat(), target.channel_id, channel['name'],
+                   (datetime.now(UTC).isoformat(), target_channel_id, channel['name'],
                     result.status, result.detail, result.http_status))
-        store.audit(db, request.state.actor, 'channel_test', result.status == 'success')
+        store.audit(db, actor, action, result.status == 'success')
     return result
+
+
+@admin.post('/test')
+def _test(request: Request, target: _TestTarget):
+    return send_test(request.app.state.store, target_channel_id=target.channel_id,
+                     address=target.address, subject='通知网关测试消息',
+                     message='通知网关测试消息', actor=request.state.actor, action='channel_test')
 
 
 @admin.get('/tests')

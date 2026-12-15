@@ -1,6 +1,5 @@
 """管理内置中文模板和配置中的自定义版本。"""
 
-import json
 from dataclasses import dataclass
 from typing import Annotated, Literal
 from uuid import uuid4
@@ -8,7 +7,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, ValidationError
 
-from . import template_text
+from . import channels, events, template_text
 from .config_schema import ConfigError
 from .template_text import TemplateError
 
@@ -197,16 +196,14 @@ class _Preview(BaseModel, extra='forbid'):
 
 @admin.get('/history/{trace_id}')
 def _history(request: Request, trace_id: str):
-    # 字段面板与渲染都读取同一份脱敏信封，不合并事件列表的处理状态或去重键。
     with request.app.state.store.transaction(write=False) as db:
-        row = db.execute('SELECT source_id, envelope FROM events WHERE trace_id=?', (trace_id,)).fetchone()
-    if row is None:
+        event = events.load_envelope(db, trace_id)
+    if event is None:
         raise HTTPException(404, '历史事件不存在')
-    return json.loads(row['envelope']) | {'source_id': row['source_id']}
+    return event
 
 
-@admin.post('/preview')
-def _preview(request: Request, form: _Preview):
+def _preview_messages(request, form):
     event = _history(request, form.trace_id) if form.trace_id is not None else _SAMPLES.get(form.sample)
     if event is None:
         raise HTTPException(404, '示例事件不存在')
@@ -216,3 +213,19 @@ def _preview(request: Request, form: _Preview):
         return {'event': event, 'messages': {kind: _render(event, draft, kind) for kind in _LABELS}}
     except TemplateError as exc:
         raise HTTPException(422, str(exc)) from None
+
+
+@admin.post('/preview')
+def _preview(request: Request, form: _Preview):
+    return _preview_messages(request, form)
+
+
+class _TemplateTest(_Preview):
+    target_channel_id: str = Field(pattern=r'\S')
+
+
+@admin.post('/test')
+def _test(request: Request, form: _TemplateTest):
+    message = _preview_messages(request, form)['messages']['webhook']
+    return channels.send_test(request.app.state.store, target_channel_id=form.target_channel_id,
+                              message=message.body, actor=request.state.actor, action='templates.test')
