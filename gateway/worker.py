@@ -5,7 +5,7 @@ from threading import Event, Thread
 
 from fastapi import FastAPI
 
-from . import channels, deliveries, events, external_channels
+from . import channels, deliveries, events, external_channels, retention
 from .store import Store
 
 
@@ -32,17 +32,21 @@ def _run(store: Store, wake: Event, stop: Event, adapters: external_channels.Reg
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """为 app 恢复待处理事件并托管发送线程；不返回资源，启动存储错误透传。"""
+    """为 app 恢复待处理事件并托管投递和维护线程；不返回资源，启动存储错误透传。"""
     store = app.state.store
     wake = app.state.wake = Event()
     stop = Event()
     events.process_pending(store)
-    thread = Thread(target=_run, args=(store, wake, stop, app.state.channel_adapters), name='delivery')
-    app.state.processor = thread
-    thread.start()
+    delivery_thread = Thread(target=_run, args=(store, wake, stop, app.state.channel_adapters), name='delivery')
+    app.state.processor = delivery_thread
+    # 留存不依赖投递唤醒；慢接收端或长期空闲都不能阻塞定期维护。
+    retention_thread = Thread(target=retention.run, args=(store, stop), name='retention')
+    delivery_thread.start()
+    retention_thread.start()
     try:
         yield
     finally:
         stop.set()
         wake.set()
-        thread.join()
+        delivery_thread.join()
+        retention_thread.join()

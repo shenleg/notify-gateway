@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from datetime import UTC, datetime
+from hashlib import sha256
 from uuid import uuid4
 
 from . import deliveries, rules
@@ -23,11 +24,32 @@ def initialize(db: sqlite3.Connection) -> None:
         if column not in columns:
             db.execute(f'ALTER TABLE events ADD COLUMN {column} TEXT')
     db.execute("CREATE INDEX IF NOT EXISTS pending_events ON events(status) WHERE status='pending'")
+    db.execute('CREATE INDEX IF NOT EXISTS event_retention_age ON events(received_at)')
+    db.execute('''CREATE TABLE IF NOT EXISTS event_receipts (
+        source_id TEXT NOT NULL, event_key TEXT NOT NULL, trace_id TEXT NOT NULL,
+        PRIMARY KEY (source_id, event_key))''')
+
+
+def preserve_receipts(db: sqlite3.Connection) -> None:
+    """为 db 中本轮选中的过期事件保留最小去重凭据；无返回值，写入错误透传。"""
+    rows = db.execute('''SELECT source_id, event_id, trace_id FROM events
+                         JOIN expired_traces USING (trace_id)''')
+    # 清理历史不改变接入幂等性；只保留身份摘要和原追踪 ID，不保留业务报文。
+    db.executemany('INSERT INTO event_receipts(source_id, event_key, trace_id) VALUES (?, ?, ?)',
+                   ((row['source_id'], _event_key(row['event_id']), row['trace_id']) for row in rows))
+
+
+def _event_key(event_id: str) -> str:
+    return sha256(event_id.encode()).hexdigest()
 
 
 def accept(db: sqlite3.Connection, source_id: str, event: dict, sensitive_fields: list[str],
            *, source_type: str, body: bytes) -> dict:
     """在 db 中登记来源和事件，脱敏可解析的原始 body，返回回执；存储失败透传。"""
+    receipt = db.execute('SELECT trace_id FROM event_receipts WHERE source_id=? AND event_key=?',
+                         (source_id, _event_key(event['event_id']))).fetchone()
+    if receipt:
+        return {'trace_id': receipt['trace_id'], 'duplicate': True}
     envelope = json.dumps(redact(event, sensitive_fields))
     raw = None
     try:
