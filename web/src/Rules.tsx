@@ -1,6 +1,7 @@
 // 管理首登推送示例与有序路由规则；凭据仍由事件源和投递渠道页面维护。
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
+import { RuleSimulation } from './RuleSimulation';
 
 type Instance = { id: string; name: string; type: string; enabled: boolean; url?: string };
 type Template = { id: string; name: string };
@@ -15,8 +16,10 @@ const emptyRoute: Route = {
   id: '', enabled: false, source_id: '', event_type: '', conditions: [], channel_ids: [], template_id: '', stop: false,
 };
 
-function OrderedRules({ sources, channels, templates, initial }: {
-  sources: Instance[]; channels: Instance[]; templates: Template[]; initial: Route[];
+type History = { trace_id: string; type: string; repository?: string; received_at: string };
+
+function OrderedRules({ sources, channels, templates, initial, pushRule, history }: {
+  sources: Instance[]; channels: Instance[]; templates: Template[]; initial: Route[]; pushRule: PushRule; history: History[];
 }) {
   const sequence = useRef(initial.length);
   const [routes, setRoutes] = useState<Draft[]>(() => initial.map((route, key) => ({
@@ -36,22 +39,24 @@ function OrderedRules({ sources, channels, templates, initial }: {
     [next[index], next[index + offset]] = [next[index + offset], next[index]];
     edit(next);
   }
+  function readRules(): Route[] {
+    return routes.map(({ key, conditions, ...route }, index) => {
+      try { return { ...route, conditions: JSON.parse(conditions.trim() || '[]') }; }
+      catch { throw new Error(`第 ${index + 1} 条规则：组合条件不是有效的 JSON`); }
+    });
+  }
   async function save() {
     setNotice('');
     setError('');
     setBusy(true);
     try {
-      const values = routes.map(({ key, conditions, ...route }, index) => {
-        try { return { ...route, conditions: JSON.parse(conditions.trim() || '[]') }; }
-        catch { throw new Error(`第 ${index + 1} 条规则：组合条件不是有效的 JSON`); }
-      });
-      await api(routePath, 'PUT', values);
+      await api(routePath, 'PUT', readRules());
       setNotice('路由规则已保存');
     } catch (err) { setError((err as Error).message); }
     finally { setBusy(false); }
   }
 
-  return <section className="rules">
+  return <><section className="rules">
     <h2>路由规则</h2>
     <p>按列表顺序匹配。已启用的主分支推送示例先执行。</p>
     <details className="route-help">
@@ -111,7 +116,10 @@ function OrderedRules({ sources, channels, templates, initial }: {
     </form>
     {notice && <p role="status" className="success">{notice}</p>}
     {error && <p role="alert">{error}</p>}
-  </section>;
+  </section>
+  <RuleSimulation channels={channels} history={history} revision={[routes, pushRule]}
+    readDraft={() => ({ rules: readRules(), push_rule: pushRule })} />
+  </>;
 }
 
 /** 返回推送示例与有序路由表单，无需参数；加载或保存失败在页面显示错误。 */
@@ -119,6 +127,7 @@ export function Rules() {
   const [sources, setSources] = useState<Instance[]>([]);
   const [channels, setChannels] = useState<Instance[]>([]);
   const [routes, setRoutes] = useState<Route[]>();
+  const [history, setHistory] = useState<History[]>([]);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [rule, setRule] = useState<PushRule>();
   const [busy, setBusy] = useState(false);
@@ -126,13 +135,15 @@ export function Rules() {
   const [error, setError] = useState('');
   useEffect(() => {
     Promise.all([api<Instance[]>('admin/sources'), api<Instance[]>('admin/channels'), api<PushRule>('admin/rules/push'),
-      api<Route[]>(routePath), api<Template[]>('admin/templates')]).then(([sources, channels, rule, routes, templates]) => {
-      setSources(sources);
-      setChannels(channels);
-      setTemplates(templates);
-      setRule(rule);
-      setRoutes(routes);
-    }).catch(err => setError(err.message));
+      api<Route[]>(routePath), api<Template[]>('admin/templates'), api<History[]>('admin/events')])
+      .then(([sources, channels, rule, routes, templates, history]) => {
+        setSources(sources);
+        setChannels(channels);
+        setTemplates(templates);
+        setRule(rule);
+        setRoutes(routes);
+        setHistory(history);
+      }).catch(err => setError(err.message));
   }, []);
   return <><section className="rules">
     <h2>主分支推送</h2>
@@ -172,6 +183,7 @@ export function Rules() {
     {saved && <p role="status" className="success">规则已保存</p>}
     {error && <p role="alert">{error}</p>}
   </section>
-  {routes && <OrderedRules sources={sources} channels={channels} templates={templates} initial={routes} />}
+  {routes && rule && <OrderedRules sources={sources} channels={channels} templates={templates} initial={routes}
+    pushRule={rule} history={history} />}
   </>;
 }

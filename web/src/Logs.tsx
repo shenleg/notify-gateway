@@ -16,6 +16,7 @@ const actions: Record<string, string> = {
   'template.create': '新增消息模板', 'template.update': '修改消息模板',
   'retry.update': '修改重试策略',
   channel_create: '新增渠道', channel_update: '修改渠道', channel_test: '测试发送',
+  'rules.simulate': '模拟规则', 'rules.test': '规则测试发送', 'templates.test': '模板测试发送',
   setup: '初始化网关', login: '登录', logout: '退出', settings: '修改网关名称', log_settings: '修改日志脱敏字段',
   backup: '创建备份', restore: '恢复备份', 'restore.retry': '确认再次尝试恢复的投递任务',
 };

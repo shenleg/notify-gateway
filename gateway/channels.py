@@ -198,30 +198,40 @@ def send_once(store: Store, *, channel_id: str, address: str, message: str,
                              body=body, body_format=body_format)
 
 
-@admin.post('/test')
-def _test(request: Request, target: _TestTarget):
-    store = request.app.state.store
-    channel = _find(store.read_config(), target.channel_id)
-    if not channel or not channel['enabled']:
-        raise HTTPException(422, '请选择已启用的测试目标')
+def send_test(store: Store, *, target_channel_id: str, message: str, actor: str, action: str,
+              event: dict | None = None) -> SendResult:
+    """将正文和可选已脱敏业务事件发送给显式测试目标，记录单次结果及操作审计。
+
+    actor 和固定 action 用于审计；目标无效抛出 HTTPException，存储异常透传。不创建正式任务。
+    """
+    channel = _find(store.read_config(), target_channel_id)
+    if not channel or not channel['enabled'] or channel['type'] != 'webhook':
+        raise HTTPException(422, '请选择已启用的 Webhook 测试目标')
     protocol = webhook.Protocol.model_validate(channel.get('protocol') or {})
-    message, notification, delivery = '通知网关测试消息', uuid4().hex, uuid4().hex
+    notification, delivery = uuid4().hex, uuid4().hex
+    if event is None:
+        event = {'source_id': 'test', 'event_id': 'test', 'type': 'gateway.test', 'actor': actor}
     try:
         body = webhook.render_body(protocol, message=message, notification_id=notification,
-                                   delivery_id=delivery, event={'source_id': 'test', 'event_id': 'test',
-                                   'type': 'gateway.test', 'actor': request.state.actor})
+                                   delivery_id=delivery, event=event)
     except (ValueError, RecursionError):
         body = None
-    result = send_once(store, channel_id=target.channel_id, address=channel['url'], message=message,
+    result = send_once(store, channel_id=target_channel_id, address=channel['url'], message=message,
                        notification_id=notification, delivery_id=delivery, body=body, body_format=protocol.body_format)
     with store.transaction() as db:
         # 测试不进入正式事件或投递队列，也不改变正式统计。
         db.execute('''INSERT INTO channel_tests(time, channel_id, name, status, detail, http_status)
                       VALUES (?, ?, ?, ?, ?, ?)''',
-                   (datetime.now(UTC).isoformat(), target.channel_id, channel['name'],
+                   (datetime.now(UTC).isoformat(), target_channel_id, channel['name'],
                     result.status, result.detail, result.http_status))
-        store.audit(db, request.state.actor, 'channel_test', result.status == 'success')
+        store.audit(db, actor, action, result.status == 'success')
     return result
+
+
+@admin.post('/test')
+def _test(request: Request, target: _TestTarget):
+    return send_test(request.app.state.store, target_channel_id=target.channel_id,
+                     message='通知网关测试消息', actor=request.state.actor, action='channel_test')
 
 
 @admin.get('/tests')
