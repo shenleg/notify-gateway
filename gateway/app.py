@@ -1,5 +1,6 @@
 """装配网关的公共入口、受保护的管理接口和事件源接入入口。"""
 
+import json
 import os
 from pathlib import Path
 
@@ -9,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, channels, config, deliveries, events, logs, people, rules, sources, templates, worker
+from . import auth, channels, config, deliveries, events, logs, people, resend, rules, sources, templates, worker
 from .adapter_sdk import SourceManifest, discover
 from .config_schema import ConfigError
 from .store import Store
@@ -92,6 +93,7 @@ def create_app() -> FastAPI:
         deliveries.initialize(db, store)
         channels.initialize(db, store.read_config())
     admin.include_router(deliveries.admin)
+    admin.include_router(resend.admin)
     admin.include_router(events.admin)
     hooks.include_router(sources.hooks)
     logs.install(app, [f'外置来源 {folder} · {error}' for folder, error in app.state.source_errors.items()])
@@ -115,7 +117,14 @@ def create_app() -> FastAPI:
         with store.transaction(write=False) as db:
             # 首屏只展示最近 100 次操作，避免读出完整历史。
             rows = db.execute('SELECT * FROM audit ORDER BY id DESC LIMIT 100')
-            return [dict(row) | {'success': bool(row['success'])} for row in rows]
+            result = []
+            for row in rows:
+                entry = dict(row) | {'success': bool(row['success'])}
+                details = entry.pop('details')
+                if details is not None:
+                    entry['details'] = json.loads(details)
+                result.append(entry)
+            return result
 
     app.include_router(auth.router)
     app.include_router(admin)

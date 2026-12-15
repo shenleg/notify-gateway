@@ -1,5 +1,6 @@
 """管理宿主机数据目录；普通配置、业务数据、凭据和日志分开保存。"""
 
+import json
 import os
 import secrets
 import sqlite3
@@ -53,6 +54,8 @@ class Store:
             db.execute('''CREATE TABLE IF NOT EXISTS audit (
                 id INTEGER PRIMARY KEY, time TEXT NOT NULL, actor TEXT NOT NULL,
                 action TEXT NOT NULL, success INTEGER NOT NULL)''')
+            if 'details' not in {row['name'] for row in db.execute('PRAGMA table_info(audit)')}:
+                db.execute('ALTER TABLE audit ADD COLUMN details TEXT')
             db.execute('''CREATE TABLE IF NOT EXISTS config_versions (
                 version INTEGER PRIMARY KEY, time TEXT NOT NULL, yaml TEXT NOT NULL)''')
             # 已有历史时，配置挂载缺失是读取故障，不应生成空白版本覆盖实例。
@@ -176,10 +179,12 @@ class Store:
                 self._db.reset(token)
 
     @staticmethod
-    def audit(db: sqlite3.Connection, actor: str, action: str, success: bool = True) -> None:
-        """在调用方事务中记录账号、固定操作标识与结果；写入异常由调用方处理。"""
-        db.execute('INSERT INTO audit(time, actor, action, success) VALUES (?, ?, ?, ?)',
-                   (datetime.now(UTC).isoformat(), actor, action, success))
+    def audit(db: sqlite3.Connection, actor: str, action: str, success: bool = True,
+              *, details: dict | None = None) -> None:
+        """在 db 事务内记录 actor 的 action、是否执行及可选脱敏详情；写入错误透传。"""
+        db.execute('INSERT INTO audit(time, actor, action, success, details) VALUES (?, ?, ?, ?, ?)',
+                   (datetime.now(UTC).isoformat(), actor, action, success,
+                    json.dumps(details, ensure_ascii=False) if details is not None else None))
 
     @staticmethod
     def initialized(db: sqlite3.Connection) -> bool:

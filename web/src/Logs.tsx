@@ -14,7 +14,7 @@ const actions: Record<string, string> = {
   'rule.enable': '启用推送规则', 'rule.disable': '停用推送规则', 'rule.update': '修改推送规则',
   'rules.update': '保存路由规则',
   'template.create': '新增消息模板', 'template.update': '修改消息模板',
-  'retry.update': '修改重试策略',
+  'retry.update': '修改重试策略', 'delivery.resend': '补发投递任务',
   channel_create: '新增渠道', channel_update: '修改渠道', channel_test: '测试发送',
   setup: '初始化网关', login: '登录', logout: '退出', settings: '修改网关名称', log_settings: '修改日志脱敏字段',
   backup: '创建备份', restore: '恢复备份', 'restore.retry': '确认再次尝试恢复的投递任务',
@@ -59,7 +59,14 @@ export function AuditTable() {
     <thead><tr><th>时间</th><th>账号</th><th>操作</th><th>结果</th></tr></thead>
     <tbody>{rows?.map(entry => <tr key={entry.id}>
       <td>{time(entry.time)}</td>
-      <td>{entry.actor}</td><td>{actions[entry.action] || entry.action}</td>
+      <td>{entry.actor}</td><td><span>{actions[entry.action] || entry.action}</span>
+        {entry.action === 'delivery.resend' && entry.details && <details>
+          <summary>已排队 {entry.details.queued.length} 项，跳过 {entry.details.skipped.length} 项</summary>
+          {entry.details.scope.trace_id && <div>追踪 ID：<code>{entry.details.scope.trace_id}</code></div>}
+          {entry.details.queued.map(id => <div key={id}>已排队：<code>{id}</code></div>)}
+          {entry.details.skipped.map(item => <div key={item.delivery_id}>已跳过：<code>{item.delivery_id}</code></div>)}
+        </details>}
+      </td>
       <td className={entry.success ? 'success' : 'failed'}>{entry.success ? '成功' : '失败'}</td>
     </tr>)}</tbody>
   </table>;

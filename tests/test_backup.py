@@ -242,6 +242,10 @@ def test_confirmed_recovery_attempt_does_not_restart_automatic_retry(serve, tmp_
             assert sorted(response.status_code for response in confirmations) == [202, 409]
             outcome = _wait_task(clone, trace, 'temporary')
             assert outcome['next_retry_at'] is None
+            resend = clone.post('/api/admin/deliveries/resend', json={'trace_id': trace}).raise_for_status().json()
+            assert resend == {'queued': [], 'skipped': [
+                {'delivery_id': original['delivery_id'], 'reason': 'recovery_confirmed'}]}
+            assert outcome['resend_blocked_reason'] == 'recovery_confirmed'
             assert len(outcome['attempts']) == len(received) == 2
             assert outcome['attempts'][0] == original['attempts'][0]
             assert outcome['attempts'][1]['http_status'] == 503
