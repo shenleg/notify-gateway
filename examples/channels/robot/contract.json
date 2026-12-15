@@ -1,0 +1,20 @@
+{
+  "settings": {"address": "http://127.0.0.1:{port}/notify"},
+  "credentials": {"token": "fixture-only-robot-key"},
+  "message": "构建失败",
+  "notification_id": "n-example",
+  "delivery_id": "d-example",
+  "request": {
+    "path": "/notify",
+    "headers": {"Content-Type": "application/json", "X-Robot-Key": "fixture-only-robot-key"},
+    "json": {"text": "构建失败", "notification_id": "n-example", "delivery_id": "d-example"}
+  },
+  "cases": [
+    {"name": "接收成功", "reply": 204, "expect": "success", "http_status": 204},
+    {"name": "业务拒绝", "reply": 200, "reply_headers": {"X-Robot-Result": "rejected"}, "expect": "permanent", "http_status": 200},
+    {"name": "永久拒绝", "reply": 422, "expect": "permanent", "http_status": 422},
+    {"name": "暂时不可用", "reply": 503, "expect": "temporary", "http_status": 503},
+    {"name": "结果未知", "reply": null, "expect": "unknown"},
+    {"name": "连接失败", "connection_error": true, "expect": "connection_error"}
+  ]
+}
