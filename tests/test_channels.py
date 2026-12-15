@@ -24,8 +24,8 @@ def _login(client, home):
 
 
 @contextmanager
-def _receiver(status=202, redirect=None, release=None):
-    """按固定状态码或回调应答，redirect 指定重定向，release 控制响应；提供地址和实收请求，网络异常透传。"""
+def _receiver(status=202, redirect=None, release=None, *, raw=False, reply=b'private-body'):
+    """按状态码及 reply 响应，可重定向、延迟响应或用 raw 保留原始请求；提供地址和请求，网络异常透传。"""
     requests = []
 
     class Receiver(BaseHTTPRequestHandler):
@@ -33,8 +33,9 @@ def _receiver(status=202, redirect=None, release=None):
 
         def do_POST(self):
             """记录一次请求并回送脱敏测试用的虚构敏感值；网络错误透传。"""
-            data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            requests.append((self.path, self.headers, data))
+            data = self.rfile.read(int(self.headers['Content-Length']))
+            requests.append((self.command, self.path, self.headers, data) if raw
+                            else (self.path, self.headers, json.loads(data)))
             if release is not None:
                 release.wait(10)  # 超过网关发送超时，让测试决定何时返回确认。
             code = status() if callable(status) else status
@@ -44,7 +45,9 @@ def _receiver(status=202, redirect=None, release=None):
             if redirect:
                 self.send_header('Location', redirect)
             self.end_headers()
-            self.wfile.write(b'private-body')
+            self.wfile.write(reply)
+
+        do_PUT = do_PATCH = do_POST
 
     with ThreadingHTTPServer(('127.0.0.1', 0), Receiver) as server:
         thread = Thread(target=server.serve_forever, kwargs={'poll_interval': 0.05})  # 测试快速退出

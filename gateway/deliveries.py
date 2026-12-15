@@ -8,6 +8,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
+from . import webhook
 from .delivery_result import SendResult
 from .store import Store
 
@@ -59,6 +60,9 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
     # 旧版已结算的异常没有约定重试时间，升级时不能无条件重发。
     if 'next_retry_at' not in columns:
         db.execute('ALTER TABLE deliveries ADD COLUMN next_retry_at TEXT')
+    if 'body' not in columns:
+        db.execute('ALTER TABLE deliveries ADD COLUMN body BLOB')
+        db.execute('ALTER TABLE deliveries ADD COLUMN body_format TEXT')
     db.execute('CREATE INDEX IF NOT EXISTS due_tasks ON deliveries(next_retry_at) WHERE next_retry_at IS NOT NULL')
     db.execute('CREATE INDEX IF NOT EXISTS notification_tasks ON deliveries(notification_id)')
     db.execute("CREATE INDEX IF NOT EXISTS ready_tasks ON deliveries(status) WHERE status='pending'")
@@ -73,14 +77,26 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
 
 
 def enqueue(db: sqlite3.Connection, trace_id: str, channel_id: str, address: str, message: str,
-            subject: str | None = None) -> None:
-    """在事件结算事务 db 内为 trace_id 固定实例、地址、正文及可选邮件主题；无返回值，写入错误透传。"""
-    notification_id = uuid4().hex
+            subject: str | None = None, *, protocol: dict | None = None, event: dict | None = None) -> None:
+    """在 db 内为 trace_id 固定地址、正文、可选主题和 Webhook 正文快照；写入失败透传。"""
+    notification_id, delivery_id = uuid4().hex, uuid4().hex
+    body = body_format = None
+    if protocol is not None:
+        settings = webhook.Protocol.model_validate(protocol)
+        body_format = settings.body_format
+        try:
+            body = webhook.render_body(settings, message=message, notification_id=notification_id,
+                                       delivery_id=delivery_id, event=event)
+        except (ValueError, RecursionError):
+            # 保留任务以便追踪固定原因；缺字段不触发 HTTP，亦不回滚其他任务。
+            pass
     db.execute('INSERT INTO notifications(notification_id,trace_id,target) VALUES (?,?,?)',
                (notification_id, trace_id, address))
-    db.execute('''INSERT INTO deliveries(delivery_id,notification_id,channel_id,address,message,subject,created_at)
-                  VALUES (?,?,?,?,?,?,?)''',
-               (uuid4().hex, notification_id, channel_id, address, message, subject, datetime.now(UTC).isoformat()))
+    db.execute('''INSERT INTO deliveries
+                  (delivery_id,notification_id,channel_id,address,message,subject,created_at,body,body_format)
+                  VALUES (?,?,?,?,?,?,?,?,?)''',
+               (delivery_id, notification_id, channel_id, address, message, subject,
+                datetime.now(UTC).isoformat(), body, body_format))
 
 
 def claim(db: sqlite3.Connection) -> tuple[dict | None, float | None]:
@@ -99,7 +115,7 @@ def claim(db: sqlite3.Connection) -> tuple[dict | None, float | None]:
             return None, delay
         delivery_id = pending['delivery_id']
     task = db.execute("""UPDATE deliveries SET status='sending', next_retry_at=NULL WHERE delivery_id=?
-                         RETURNING delivery_id, notification_id, channel_id, address, message""",
+                         RETURNING delivery_id, notification_id, channel_id, address, message, body, body_format""",
                       (delivery_id,)).fetchone()
     db.execute("INSERT INTO attempts(delivery_id, started_at, status) VALUES (?, ?, 'sending')",
                (delivery_id, now.isoformat()))
@@ -129,8 +145,9 @@ def finish(db: sqlite3.Connection, delivery_id: str, result: SendResult, store: 
 @admin.get('/deliveries')
 def _list(request: Request, trace_id: str | None = None):
     with request.app.state.store.transaction(write=False) as db:
-        query = '''SELECT n.trace_id, n.target, d.* FROM deliveries d
-                   JOIN notifications n ON n.notification_id=d.notification_id'''
+        query = '''SELECT n.trace_id, n.target, d.delivery_id, d.notification_id, d.channel_id,
+                          d.address, d.message, d.subject, d.created_at, d.status, d.next_retry_at
+                   FROM deliveries d JOIN notifications n ON n.notification_id=d.notification_id'''
         # 最近记录与事件首屏同为 100 条，按追踪 ID 查看时不能截断这次事件的任务。
         if trace_id is None:
             rows = db.execute(query + ' ORDER BY d.rowid DESC LIMIT 100')

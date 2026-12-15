@@ -45,6 +45,8 @@ def process_pending(store: Store) -> None:
     """在 store 中结算待处理事件；无返回值，事务失败透传且保留待处理状态。"""
     with store.transaction() as db:
         config = store.read_config()
+        protocols = {channel['id']: channel.get('protocol') or {}
+                     for channel in config['channels'] if channel['type'] == 'webhook'}
         rows = db.execute("SELECT * FROM events WHERE status='pending'").fetchall()
         for row in rows:
             event = json.loads(row['envelope']) | {'source_id': row['source_id']}
@@ -52,7 +54,8 @@ def process_pending(store: Store) -> None:
             # 事件结算与整批任务入库不可拆分，否则两者之间强停会漏发或重复建任务。
             for task in plan['tasks']:
                 deliveries.enqueue(db, row['trace_id'], task['channel_id'], task['address'],
-                                   task['message'], subject=task['subject'])
+                                   task['message'], subject=task['subject'],
+                                   protocol=protocols.get(task['channel_id']), event=event)
             db.execute('UPDATE events SET status=?, reason=?, rule_results=? WHERE trace_id=?',
                        (plan['status'], plan['reason'], json.dumps(plan['results']), row['trace_id']))
 

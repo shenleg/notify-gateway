@@ -5,6 +5,10 @@
 .channel-row + .channel-row, .channels form { border-top: 1px solid #e3e8ef; margin-top: 14px; padding-top: 14px; }
 .channels form:not(.channel-test) { flex-direction: column; align-items: stretch; }
 .channels label { min-width: 0; }
+.channels summary { cursor: pointer; padding: 8px 0; }
+.channels details label { margin-top: 10px; }
+.channels textarea { display: block; width: 100%; font: inherit; padding: 8px; border: 1px solid #bcc9d7;
+  border-radius: 7px; resize: vertical; }
 :is(.channels, .rules) select { font: inherit; font-weight: 400; min-height: 44px; padding: 8px; width: 100%; min-width: 0;
   background: white; color: inherit; border: 1px solid #bcc9d7; border-radius: 7px; }
 .channel-enable input { width: 18px; min-height: 18px; }
