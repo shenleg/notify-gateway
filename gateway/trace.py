@@ -10,11 +10,11 @@ from .store import Store
 
 admin = APIRouter()
 _EVENT = '''e.trace_id, e.source_id, e.event_id, e.received_at, e.envelope, e.status, e.reason, e.duplicates,
-            e.source_type, e.rule_id, e.outcome, e.processed_at, e.duplicate_at'''
+            e.source_type, e.rule_results, e.outcome, e.processed_at, e.duplicate_at'''
 _TASK = '''SELECT n.trace_id, n.target, d.* FROM deliveries d
            JOIN notifications n ON n.notification_id=d.notification_id'''
 _EVENT_FIELDS = {'trace_id': 'e.trace_id', 'source_type': 'e.source_type', 'source_id': 'e.source_id',
-                 'rule_id': 'e.rule_id', 'event_status': 'e.status', 'event_outcome': 'COALESCE(e.outcome, e.status)',
+                 'event_status': 'e.status', 'event_outcome': 'COALESCE(e.outcome, e.status)',
                  **{key: f"json_extract(e.envelope, '$.{key}')" for key in ('type', 'repository', 'actor')}}
 _TASK_FIELDS = {'channel_id': 'd.channel_id', 'target': 'n.target', 'delivery_status': 'd.status'}
 _RECENT = 100  # 保留既有列表的首屏上限。
@@ -22,7 +22,8 @@ _RECENT = 100  # 保留既有列表的首屏上限。
 
 def _event(row):
     record = dict(row)
-    return json.loads(record.pop('envelope')) | record
+    results = record.pop('rule_results')
+    return json.loads(record.pop('envelope')) | record | {'rule_results': json.loads(results) if results else []}
 
 
 def _tasks(db, rows):
@@ -54,6 +55,17 @@ def query_records(store: Store, kind: str, filters: Mapping[str, str], *,
     with store.transaction(write=False) as db:
         event_where, event_params = _where(_EVENT_FIELDS, filters, store.sensitive_fields)
         task_where, task_params = _where(_TASK_FIELDS, filters, store.sensitive_fields)
+        if 'rule_id' in filters:
+            rule_match = "EXISTS (SELECT 1 FROM json_each(e.rule_results) r WHERE json_extract(r.value, '$.rule_id')=?)"
+            if task_where or kind == 'deliveries':
+                clauses, values = _where({'rule_id': 'd.rule_id'}, filters, store.sensitive_fields)
+                task_where.extend(clauses)
+                task_params.extend(values)
+            else:
+                if redact({'rule_id': None}, store.sensitive_fields)['rule_id'] == '***':
+                    rule_match = "'***'=?"
+                event_where.append(rule_match)
+                event_params.append(filters['rule_id'])
         if kind == 'events':
             query = f'SELECT {_EVENT} FROM events e'
             if task_where:
@@ -104,10 +116,12 @@ def _timeline(request, *, trace_id=None, delivery_id=None):
         event = _event(row)
         raw = event.pop('raw_payload')
         tasks = _tasks(db, db.execute(_TASK + ' WHERE n.trace_id=? ORDER BY d.rowid', (trace_id,)))
-    rule = {'id': event['rule_id'], 'outcome': event['outcome'] or event['status'], 'reason': event['reason']}
+    rule = {'outcome': event['outcome'] or event['status'], 'reason': event['reason']}
     steps = [{'kind': 'received', 'time': event['received_at']}]
     if event['reason']:
         steps.append({'kind': 'rule', 'time': event['processed_at'], **rule})
+    for item in event['rule_results']:
+        steps.append({'kind': 'rule_result', 'time': event['processed_at'], **item})
     if event['duplicates']:
         steps.append({'kind': 'duplicate', 'time': event['duplicate_at'], 'count': event['duplicates']})
     for task in tasks:

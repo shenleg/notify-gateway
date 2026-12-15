@@ -7,13 +7,13 @@ from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import adapter_settings, events, gitea, worker
+from . import adapter_settings, events, gitea, inbound, worker
 from .adapter_sdk import Adapter, InvalidField, SourceManifest, SourceRequest
 from .config_schema import ConfigError
 
 hooks = APIRouter()
 _PARSERS = {'gitea': gitea.parse}
-BUILTINS = set(_PARSERS)
+BUILTINS = {*_PARSERS, 'webhook'}
 admin = APIRouter(prefix='/sources')
 
 
@@ -29,11 +29,18 @@ def validate_config(value: dict) -> None:
     _SourceConfig.model_validate(value)
 
 
+def _adapter(source, adapters):
+    # 通用入站的事件类型和字段由实例声明，不共享其他实例的清单。
+    if source['type'] == 'webhook':
+        return inbound.adapter(source['mapping'])
+    return adapters.get(source['type'])
+
+
 def check_secrets(config: dict, db: sqlite3.Connection, adapters: dict[str, Adapter[SourceManifest]]) -> None:
     """按 adapters 清单和 db 当前凭据核对 config；设置不合法抛出 ConfigError，查询失败透传。"""
     for index, source in enumerate(config['sources']):
-        if source['type'] in adapters:
-            manifest = adapters[source['type']].manifest
+        if adapter := _adapter(source, adapters):
+            manifest = adapter.manifest
             # 读取凭据会过滤未知项，入库前必须先拒绝它们，避免在历史和导出中保留密钥。
             if manifest.public_settings(source['settings']) != source['settings']:
                 raise ConfigError(f'sources[{index}].settings：仅允许清单声明的普通字段')
@@ -61,12 +68,25 @@ class _ExternalSource(BaseModel, extra='forbid'):
 
 
 class ExternalConfig(_ExternalSource):
-    """检查外置来源配置的公共结构；继承表单字段并要求实例标识，非法值抛出 ValidationError。"""
+    """检查来源适配器配置的公共结构；继承表单字段并要求实例标识，非法值抛出 ValidationError。"""
 
     id: str
 
 
+class _InboundSource(_ExternalSource):
+    type: Literal['webhook']
+    mapping: inbound.Mapping
+
+
+class InboundConfig(_InboundSource):
+    """校验普通配置中的入站实例，要求已有实例标识；字段错误抛出 ValidationError。"""
+
+    id: str
+    settings: dict[Literal['auth'], Literal['bearer', 'hmac-sha256']]
+
+
 class _Changes(BaseModel, extra='forbid'):
+    mapping: inbound.Mapping | None = None
     settings: dict[str, str] | None = None
     enabled: bool | None = Field(default=None, strict=True)
     secret: str | None = Field(default=None, min_length=1, max_length=512, pattern=r'\S')
@@ -98,7 +118,9 @@ def _list(request: Request):
     result = []
     for source in sources:
         item = {key: source[key] for key in ('id', 'name', 'type', 'enabled')}
-        adapter = request.app.state.source_adapters.get(source['type'])
+        adapter = _adapter(source, request.app.state.source_adapters)
+        if 'mapping' in source:
+            item['mapping'] = source['mapping']
         if adapter:
             item['settings'] = adapter.manifest.public_settings(source.get('settings', {}))
         result.append(item)
@@ -106,9 +128,9 @@ def _list(request: Request):
 
 
 def _save_settings(request, db, source, settings):
-    adapter = request.app.state.source_adapters.get(source['type'])
+    adapter = _adapter(source, request.app.state.source_adapters)
     if not adapter:
-        raise HTTPException(422, '外置来源不可用')
+        raise HTTPException(422, '来源适配器不可用')
     try:
         adapter_settings.update(db, 'source', source, adapter.manifest, settings)
     except ValueError as exc:
@@ -117,12 +139,16 @@ def _save_settings(request, db, source, settings):
 
 
 @admin.post('', status_code=201)
-def _create(request: Request, value: _NewSource | _ExternalSource):
+def _create(request: Request, value: _NewSource | _InboundSource | _ExternalSource):
     store = request.app.state.store
     source = {'id': uuid4().hex, 'type': value.type, 'name': value.name.strip(), 'enabled': value.enabled}
     with store.transaction() as db:
         config = store.read_config()
         config['sources'].append(source)
+        if isinstance(value, _InboundSource):
+            source['mapping'] = value.mapping.model_dump(exclude_unset=True)
+        elif value.type == 'webhook':
+            raise HTTPException(422, '请填写有效的字段映射')
         if isinstance(value, _ExternalSource):
             _save_settings(request, db, source, value.settings)
             if value.enabled:
@@ -136,28 +162,32 @@ def _create(request: Request, value: _NewSource | _ExternalSource):
 
 @admin.patch('/{source_id}')
 def _change(request: Request, source_id: str, value: _Changes):
-    if value.enabled is None and value.secret is None and not value.settings:
+    if value.enabled is None and value.secret is None and not value.settings and value.mapping is None:
         raise HTTPException(422, '请选择启停状态或填写新密钥')
     store = request.app.state.store
     with store.transaction() as db:
         config = store.read_config()
         source = _find(config, source_id)
-        if value.settings is not None or (value.enabled and source['type'] not in BUILTINS):
+        if value.mapping is not None:
+            if source['type'] != 'webhook':
+                raise HTTPException(422, '仅通用入站支持字段映射')
+            source['mapping'] = value.mapping.model_dump(exclude_unset=True)
+        if value.mapping is not None or value.settings is not None or (value.enabled and source['type'] not in _PARSERS):
             settings = value.settings or {}
             sensitive = _save_settings(request, db, source, settings)
             if settings.keys() & sensitive:
                 store.audit(db, request.state.actor, 'source.rotate')
-            if settings.keys() - sensitive:
+            if value.mapping is not None or settings.keys() - sensitive:
                 store.audit(db, request.state.actor, 'source.update')
         if value.secret is not None:
-            if source['type'] not in BUILTINS:
+            if source['type'] not in _PARSERS:
                 raise HTTPException(422, '请使用适配器声明的凭据字段')
             db.execute('INSERT OR REPLACE INTO auth.source_secrets VALUES (?, ?)', (source_id, value.secret))
             store.audit(db, request.state.actor, 'source.rotate')
         if value.enabled is not None:
             source['enabled'] = value.enabled
             store.audit(db, request.state.actor, 'source.enable' if value.enabled else 'source.disable')
-        if value.enabled is not None or value.settings:
+        if value.enabled is not None or value.settings or value.mapping is not None:
             store.write_config(config)
     return {'id': source_id, 'enabled': source['enabled']}
 
@@ -172,14 +202,14 @@ async def _raw(request: Request) -> bytes:
     return bytes(body)
 
 
-def _external(request, db, source, body):
-    adapter = request.app.state.source_adapters.get(source['type'])
+def _from_adapter(request, db, source, body):
+    adapter = _adapter(source, request.app.state.source_adapters)
     if not adapter:
-        raise HTTPException(503, '外置来源不可用')
+        raise HTTPException(503, '来源适配器不可用')
     try:
         settings = adapter_settings.read(db, 'source', source, adapter.manifest)
     except ValueError:
-        raise HTTPException(503, '外置来源设置不完整') from None
+        raise HTTPException(503, '来源适配器设置不完整') from None
     try:
         event = adapter.handler(SourceRequest(dict(request.headers), body, settings))
     except PermissionError:
@@ -190,11 +220,11 @@ def _external(request, db, source, body):
         raise HTTPException(422, '来源报文格式或操作错误') from None
     except (Exception, SystemExit):
         # 不把适配器异常正文传给上报方或服务端日志。
-        raise HTTPException(503, '外置来源处理失败') from None
+        raise HTTPException(503, '来源适配器处理失败') from None
     try:
         return adapter.manifest.event_data(event), adapter.manifest.sensitive_fields
     except ValueError:
-        raise HTTPException(503, '外置来源事件与清单不符') from None
+        raise HTTPException(503, '来源适配器事件与清单不符') from None
 
 
 @hooks.post('/{source_id}', status_code=202)
@@ -205,13 +235,13 @@ def _receive(source_id: str, request: Request, tasks: BackgroundTasks, body: byt
         if source['enabled'] is not True:
             raise HTTPException(403, '事件源已停用')
         sensitive_fields = request.app.state.sensitive_fields
-        if source['type'] in BUILTINS:
+        if source['type'] in _PARSERS:
             row = db.execute('SELECT secret FROM auth.source_secrets WHERE source_id=?', (source_id,)).fetchone()
             if not row:
                 raise HTTPException(503, '事件源凭据不可用')
             event = _PARSERS[source['type']](request.headers, body, row['secret'])
         else:
-            event, sensitive = _external(request, db, source, body)
+            event, sensitive = _from_adapter(request, db, source, body)
             sensitive_fields = [*sensitive_fields, *sensitive]
         receipt = events.accept(db, source_id, event, sensitive_fields, source_type=source['type'], body=body)
     request.state.trace_id = receipt['trace_id']

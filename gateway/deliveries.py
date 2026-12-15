@@ -51,10 +51,16 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
     db.execute('CREATE INDEX IF NOT EXISTS trace_notifications ON notifications(trace_id)')
     db.execute('''CREATE TABLE IF NOT EXISTS deliveries (
         delivery_id TEXT PRIMARY KEY, notification_id TEXT NOT NULL, channel_id TEXT NOT NULL,
-        address TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL,
+        address TEXT NOT NULL, message TEXT NOT NULL, subject TEXT, rule_id TEXT, created_at TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'pending')''')
+    columns = {row['name'] for row in db.execute('PRAGMA table_info(deliveries)')}
+    if 'rule_id' not in columns:
+        db.execute('ALTER TABLE deliveries ADD COLUMN rule_id TEXT')
+    if 'subject' not in columns:
+        # 历史通知没有独立主题；不能用当前模板为旧任务补写内容。
+        db.execute('ALTER TABLE deliveries ADD COLUMN subject TEXT')
     # 旧版已结算的异常没有约定重试时间，升级时不能无条件重发。
-    if 'next_retry_at' not in {row['name'] for row in db.execute('PRAGMA table_info(deliveries)')}:
+    if 'next_retry_at' not in columns:
         db.execute('ALTER TABLE deliveries ADD COLUMN next_retry_at TEXT')
     db.execute('CREATE INDEX IF NOT EXISTS due_tasks ON deliveries(next_retry_at) WHERE next_retry_at IS NOT NULL')
     db.execute('CREATE INDEX IF NOT EXISTS notification_tasks ON deliveries(notification_id)')
@@ -69,14 +75,15 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
         finish(db, row['delivery_id'], SendResult('unknown', '上次发送中断，未能确认结果'), store)
 
 
-def enqueue(db: sqlite3.Connection, trace_id: str, channel_id: str, address: str, message: str) -> None:
-    """在事件结算事务 db 内为 trace_id 创建通知，固定实例、地址和正文；无返回值，写入错误透传。"""
+def enqueue(db: sqlite3.Connection, trace_id: str, channel_id: str, address: str, message: str,
+            subject: str | None = None, *, rule_id: str | None = None) -> None:
+    """在事件结算事务 db 内为 trace_id 固定实例、地址、正文、可选邮件主题和来源规则；无返回值，写入错误透传。"""
     notification_id = uuid4().hex
     db.execute('INSERT INTO notifications(notification_id,trace_id,target) VALUES (?,?,?)',
                (notification_id, trace_id, address))
-    db.execute('''INSERT INTO deliveries(delivery_id,notification_id,channel_id,address,message,created_at)
-                  VALUES (?,?,?,?,?,?)''',
-               (uuid4().hex, notification_id, channel_id, address, message, datetime.now(UTC).isoformat()))
+    db.execute('''INSERT INTO deliveries(delivery_id,notification_id,channel_id,address,message,subject,rule_id,created_at)
+                  VALUES (?,?,?,?,?,?,?,?)''',
+               (uuid4().hex, notification_id, channel_id, address, message, subject, rule_id, datetime.now(UTC).isoformat()))
 
 
 def claim(db: sqlite3.Connection) -> tuple[dict | None, float | None]:

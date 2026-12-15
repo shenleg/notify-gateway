@@ -9,6 +9,7 @@ import { Logs, AuditTable } from './Logs';
 import { People } from './People';
 import { Rules } from './Rules';
 import { Sources } from './Sources';
+import { Templates } from './Templates';
 
 const pages = [
   { id: 'settings', label: '网关管理', component: Settings },
@@ -16,6 +17,7 @@ const pages = [
   { id: 'channels', label: '投递渠道', component: Channels },
   { id: 'people', label: '人员目录', component: People },
   { id: 'rules', label: '通知规则', component: Rules },
+  { id: 'templates', label: '消息模板', component: Templates },
   { id: 'events', label: '事件记录', component: Events },
   { id: 'deliveries', label: '投递记录', component: DeliveryRecords },
   { id: 'logs', label: '日志查询', component: Logs },

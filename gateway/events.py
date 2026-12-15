@@ -5,7 +5,7 @@ import sqlite3
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from . import deliveries, rules, templates
+from . import deliveries, rules
 from .logs import redact
 from .store import Store
 
@@ -15,11 +15,11 @@ def initialize(db: sqlite3.Connection) -> None:
     db.execute('''CREATE TABLE IF NOT EXISTS events (
         trace_id TEXT PRIMARY KEY, source_id TEXT NOT NULL, event_id TEXT NOT NULL,
         received_at TEXT NOT NULL, envelope TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'pending', reason TEXT,
+        status TEXT NOT NULL DEFAULT 'pending', reason TEXT, rule_results TEXT,
         duplicates INTEGER NOT NULL DEFAULT 0, UNIQUE(source_id, event_id))''')
     # 旧事件没有报文和规则快照，不按当前配置伪造历史。
     columns = {row['name'] for row in db.execute('PRAGMA table_info(events)')}
-    for column in ('source_type', 'raw_payload', 'processed_at', 'rule_id', 'outcome', 'duplicate_at'):
+    for column in ('rule_results', 'source_type', 'raw_payload', 'processed_at', 'outcome', 'duplicate_at'):
         if column not in columns:
             db.execute(f'ALTER TABLE events ADD COLUMN {column} TEXT')
     db.execute("CREATE INDEX IF NOT EXISTS pending_events ON events(status) WHERE status='pending'")
@@ -55,17 +55,18 @@ def process_pending(store: Store) -> None:
         rows = db.execute("SELECT trace_id, source_id, envelope FROM events WHERE status='pending'").fetchall()
         for row in rows:
             event = json.loads(row['envelope']) | {'source_id': row['source_id']}
-            channel_id, reason, rule_id = rules.evaluate(event, config)
+            plan = rules.evaluate(event, config)
             processed_at = datetime.now(UTC).isoformat()
-            status = 'matched' if channel_id else 'unmatched'
-            outcome = 'matched' if channel_id else 'filtered' if rule_id else 'unmatched'
-            if channel_id:
-                channel = next((c for c in config['channels'] if c['id'] == channel_id), None)
-                if channel and channel['enabled']:
-                    # 事件结算与队列入库不可拆分，否则强停会漏发或重复建任务。
-                    deliveries.enqueue(db, row['trace_id'], channel_id, channel['url'], templates.render(event))
-                else:
-                    reason += '，渠道不存在或未启用'
-                    outcome = 'channel_unavailable'
-            db.execute('''UPDATE events SET status=?, reason=?, processed_at=?, rule_id=?, outcome=?
-                          WHERE trace_id=?''', (status, reason, processed_at, rule_id, outcome, row['trace_id']))
+            outcome = plan['status']
+            if outcome == 'unmatched' and any(r['rule_id'] == 'push_rule' and event['type'] == 'gitea.push'
+                                              for r in plan['results']):
+                outcome = 'filtered'
+            elif outcome == 'matched' and not plan['tasks']:
+                outcome = 'failed' if any(r.get('render_failed') for r in plan['results']) else 'channel_unavailable'
+            # 事件结算与整批任务入库不可拆分，否则两者之间强停会漏发或重复建任务。
+            for task in plan['tasks']:
+                deliveries.enqueue(db, row['trace_id'], task['channel_id'], task['address'],
+                                   task['message'], subject=task['subject'], rule_id=task['rule_id'])
+            db.execute('''UPDATE events SET status=?, reason=?, rule_results=?, processed_at=?, outcome=?
+                          WHERE trace_id=?''', (plan['status'], plan['reason'],
+                       json.dumps(redact(plan['results'], store.sensitive_fields)), processed_at, outcome, row['trace_id']))

@@ -5,10 +5,10 @@ import { deliveryStatus, eventOutcome } from './RecordFilters';
 
 export type DeliveryRecord = {
   delivery_id: string; notification_id: string; channel_id: string; trace_id: string;
-  address: string; message: string; status: string; next_retry_at: string | null;
+  address: string; message: string; subject?: string | null; status: string; next_retry_at: string | null;
 };
 type Step = {
-  kind: string; time: string | null; outcome?: string; reason?: string; count?: number;
+  kind: string; time: string | null; rule_id?: string; outcome?: string; reason?: string; count?: number;
   delivery_id?: string; number?: number; status?: string | number; http_status?: number;
   detail?: string; finished_at?: string; path?: string; method?: string; message?: string;
 };
@@ -26,6 +26,7 @@ function describe(step: Step) {
   switch (step.kind) {
     case 'received': return '接收事件';
     case 'rule': return `${eventOutcome[step.outcome ?? ''] ?? step.outcome}${step.reason ? ` · ${step.reason}` : ''}`;
+    case 'rule_result': return [step.rule_id, step.status === 'stopped' ? '匹配后停止' : eventOutcome[String(step.status)] ?? step.status, step.reason].filter(Boolean).join(' · ');
     case 'duplicate': return `重复上报 ${step.count} 次（最近一次）`;
     case 'delivery': return '创建投递任务';
     case 'attempt': return [`第 ${step.number} 次尝试`, deliveryStatus[String(step.status)] ?? step.status,
@@ -61,6 +62,7 @@ export function TraceTimeline({ path, onClose }: { path: string; onClose: () => 
         <summary>渲染内容 · {task.channel_id} · {deliveryStatus[task.status] ?? task.status}</summary>
         <dl><dt>投递标识</dt><dd>{task.delivery_id}</dd><dt>接收地址</dt><dd>{task.address}</dd>
           {task.next_retry_at && <><dt>下次重试</dt><dd>{displayTime(task.next_retry_at)}</dd></>}
+          {task.subject && <><dt>消息主题</dt><dd>{task.subject}</dd></>}
           <dt>消息正文</dt><dd className="delivery-message">{task.message}</dd></dl>
       </details>)}
       <details><summary>原始报文（脱敏）</summary>
