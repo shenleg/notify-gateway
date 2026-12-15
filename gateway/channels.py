@@ -140,22 +140,30 @@ def send_once(store: Store, *, channel_id: str, address: str, message: str,
                              notification_id=notification_id, delivery_id=delivery_id)
 
 
-@admin.post('/test')
-def _test(request: Request, target: _TestTarget):
-    store = request.app.state.store
-    channel = _find(store.read_config(), target.channel_id)
-    if not channel or not channel['enabled']:
-        raise HTTPException(422, '请选择已启用的测试目标')
-    result = send_once(store, channel_id=target.channel_id, address=channel['url'],
-                       message='通知网关测试消息', notification_id=uuid4().hex, delivery_id=uuid4().hex)
+def send_test(store: Store, *, target_channel_id: str, message: str, actor: str, action: str) -> SendResult:
+    """仅向显式选定的已启用实例发送 message，返回单次结果并为 actor 留下测试审计。
+
+    action 为调用方的固定审计标识；目标无效抛出 HTTPException，存储异常透传。不创建正式任务。
+    """
+    channel = _find(store.read_config(), target_channel_id)
+    if not channel or not channel['enabled'] or channel['type'] != 'webhook':
+        raise HTTPException(422, '请选择已启用的 Webhook 测试目标')
+    result = send_once(store, channel_id=target_channel_id, address=channel['url'],
+                       message=message, notification_id=uuid4().hex, delivery_id=uuid4().hex)
     with store.transaction() as db:
         # 测试不进入正式事件或投递队列，也不改变正式投递的统计结果。
         db.execute('''INSERT INTO channel_tests(time, channel_id, name, status, detail, http_status)
                       VALUES (?, ?, ?, ?, ?, ?)''',
-                   (datetime.now(UTC).isoformat(), target.channel_id, channel['name'],
+                   (datetime.now(UTC).isoformat(), target_channel_id, channel['name'],
                     result.status, result.detail, result.http_status))
-        store.audit(db, request.state.actor, 'channel_test', result.status == 'success')
+        store.audit(db, actor, action, result.status == 'success')
     return result
+
+
+@admin.post('/test')
+def _test(request: Request, target: _TestTarget):
+    return send_test(request.app.state.store, target_channel_id=target.channel_id,
+                     message='通知网关测试消息', actor=request.state.actor, action='channel_test')
 
 
 @admin.get('/tests')

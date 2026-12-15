@@ -20,3 +20,10 @@
 @media (max-width: 960px) {
   .templates { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
+
+/* 预览正文、目标地址和测试控件须能在窄屏换行。 */
+.admin form.preview-test, .admin .rule-simulation > form { flex-direction: column; align-items: stretch; }
+.preview-test, .simulation-results > label { margin-top: 16px; }
+.preview-test label, .rule-simulation label { min-width: 0; }
+.preview-test select, .rule-simulation select, .rule-simulation textarea { width: 100%; min-width: 0; }
+.simulation-results, .preview-test { overflow-wrap: anywhere; }
