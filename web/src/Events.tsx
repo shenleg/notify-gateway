@@ -1,6 +1,7 @@
 // 从事件处理记录按追踪 ID 展开通知、投递任务和实际尝试。
 import { useEffect, useState } from 'react';
 import { api } from './api';
+import { DeliveryRecords } from './DeliveryRecords';
 
 type RecordEntry = {
   source_id: string; event_id: string; trace_id: string; type: string;
@@ -8,52 +9,6 @@ type RecordEntry = {
   status: string; reason: string | null; duplicates: number;
   data: { ref?: string; before?: string; after?: string; head_commit?: { timestamp?: string } };
 };
-
-type Delivery = {
-  notification_id: string; delivery_id: string; channel_id: string; address: string;
-  message: string; status: string; created_at: string; next_retry_at: string | null;
-  attempts: { id: number; started_at: string; finished_at: string | null; status: string;
-    detail: string | null; http_status: number | null }[];
-};
-const outcomes: Record<string, string> = {
-  pending: '待发送', sending: '发送中', success: '发送成功', unknown: '结果未知',
-  permanent: '永久失败', temporary: '暂时失败', connection_error: '连接失败', failed: '最终失败',
-};
-
-function Deliveries({ entry }: { entry: RecordEntry }) {
-  const [tasks, setTasks] = useState<Delivery[]>();
-  const [error, setError] = useState('');
-  useEffect(() => {
-    let disposed = false;
-    api<Delivery[]>('admin/deliveries?trace_id=' + encodeURIComponent(entry.trace_id))
-      .then(tasks => { if (!disposed) { setTasks(tasks); setError(''); } })
-      .catch(err => { if (!disposed) setError(err.message); });
-    return () => { disposed = true; };
-  }, [entry]);
-  if (error) return <p role="alert">{error}</p>;
-  if (!tasks) return <p>正在加载投递记录…</p>;
-  return tasks.map(task => <div key={task.delivery_id} className="delivery">
-    <h3>投递任务 · {outcomes[task.status]}</h3>
-    <dl>
-      <dt>通知标识</dt><dd>{task.notification_id}</dd>
-      <dt>投递标识</dt><dd>{task.delivery_id}</dd>
-      <dt>渠道实例</dt><dd>{task.channel_id}</dd>
-      <dt>接收地址</dt><dd>{task.address}</dd>
-      <dt>消息正文</dt><dd className="delivery-message">{task.message}</dd>
-      <dt>创建时间</dt><dd>{new Date(task.created_at).toLocaleString('zh-CN')}</dd>
-      {task.next_retry_at && <>
-        <dt>下次重试</dt><dd><time dateTime={task.next_retry_at}>{new Date(task.next_retry_at).toLocaleString('zh-CN')}</time></dd>
-      </>}
-    </dl>
-    {task.attempts.map((attempt, index) => <p key={attempt.id}>
-      第 {index + 1} 次尝试 · {new Date(attempt.started_at).toLocaleString('zh-CN')}
-      {attempt.finished_at && ` 至 ${new Date(attempt.finished_at).toLocaleString('zh-CN')}`}
-      {' · '}{outcomes[attempt.status]}
-      {attempt.detail && attempt.detail !== outcomes[attempt.status] && ` · ${attempt.detail}`}
-      {attempt.http_status && ` · HTTP ${attempt.http_status}`}
-    </p>)}
-  </div>);
-}
 
 /** 返回事件列表及业务详情，无需参数；管理接口不可用时保留已加载记录并提示。 */
 export function Events() {
@@ -105,7 +60,7 @@ export function Events() {
             <dt>提交时间</dt><dd>{entry.data.head_commit?.timestamp || '未提供'}</dd>
           </> : <><dt>业务字段</dt><dd><pre>{JSON.stringify(entry.data, null, 2)}</pre></dd></>}
         </dl>
-        {entry.status === 'matched' && expanded[entry.trace_id] && <Deliveries entry={entry} />}
+        {expanded[entry.trace_id] && <DeliveryRecords traceId={entry.trace_id} revision={entry} />}
       </details>
     </article>)}
   </section>;

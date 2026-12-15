@@ -9,6 +9,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from .delivery_result import SendResult
+from .resend import blocked_reason
 from .store import Store
 
 admin = APIRouter()
@@ -53,8 +54,11 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
         address TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'pending')''')
     # 旧版已结算的异常没有约定重试时间，升级时不能无条件重发。
-    if 'next_retry_at' not in {row['name'] for row in db.execute('PRAGMA table_info(deliveries)')}:
+    columns = {row['name'] for row in db.execute('PRAGMA table_info(deliveries)')}
+    if 'next_retry_at' not in columns:
         db.execute('ALTER TABLE deliveries ADD COLUMN next_retry_at TEXT')
+    if 'retry_after_attempt_id' not in columns:
+        db.execute('ALTER TABLE deliveries ADD COLUMN retry_after_attempt_id INTEGER NOT NULL DEFAULT 0')
     db.execute('CREATE INDEX IF NOT EXISTS due_tasks ON deliveries(next_retry_at) WHERE next_retry_at IS NOT NULL')
     db.execute('CREATE INDEX IF NOT EXISTS notification_tasks ON deliveries(notification_id)')
     db.execute("CREATE INDEX IF NOT EXISTS ready_tasks ON deliveries(status) WHERE status='pending'")
@@ -111,7 +115,10 @@ def finish(db: sqlite3.Connection, delivery_id: str, result: SendResult, store: 
     status = result.status
     if status in _RETRYABLE:
         intervals = retry_policy(store.read_config()).intervals_seconds
-        count = db.execute('SELECT COUNT(*) FROM attempts WHERE delivery_id=?', (delivery_id,)).fetchone()[0]
+        # 补发开启新一轮调度，但旧尝试仍属于同一个投递任务。
+        count = db.execute('''SELECT COUNT(*) FROM attempts WHERE delivery_id=? AND id >
+                           (SELECT retry_after_attempt_id FROM deliveries WHERE delivery_id=?)''',
+                           (delivery_id, delivery_id)).fetchone()[0]
         if count <= len(intervals):
             due = (now + timedelta(seconds=intervals[count - 1])).isoformat()
         else:
@@ -135,5 +142,8 @@ def _list(request: Request, trace_id: str | None = None):
         for row in rows:
             attempts = db.execute('SELECT * FROM attempts WHERE delivery_id=? ORDER BY id',
                                   (row['delivery_id'],))
-            records.append(dict(row) | {'attempts': [dict(item) for item in attempts]})
+            record = dict(row)
+            record.pop('retry_after_attempt_id')
+            record['resend_blocked_reason'] = blocked_reason(row['status'], row['next_retry_at'])
+            records.append(record | {'attempts': [dict(item) for item in attempts]})
         return records

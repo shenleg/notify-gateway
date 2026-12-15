@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { api } from './api';
 import { Channels } from './Channels';
 import { Config } from './Config';
+import { DeliveryRecords } from './DeliveryRecords';
 import { Events } from './Events';
 import { Logs, AuditTable } from './Logs';
 import { People } from './People';
@@ -16,9 +17,14 @@ const pages = [
   { id: 'people', label: '人员目录', component: People },
   { id: 'rules', label: '通知规则', component: Rules },
   { id: 'events', label: '事件记录', component: Events },
+  { id: 'deliveries', label: '投递记录', component: Deliveries },
   { id: 'logs', label: '日志查询', component: Logs },
   { id: 'config', label: '配置管理', component: Config },
 ];
+
+function Deliveries() {
+  return <section><DeliveryRecords /></section>;
+}
 
 const retryPolicyPath = 'admin/retry-policy';
 type RetryPolicy = { intervals_seconds: number[] };
