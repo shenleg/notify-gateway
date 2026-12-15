@@ -191,6 +191,22 @@ def test_hot_retention_keeps_unfinished_delivery_through_restart(serve, tmp_path
             assert duplicate == {'trace_id': old, 'duplicate': True}
             assert client.get('/api/admin/deliveries', params={'trace_id': old}).json() == []
             assert 'example-channel' not in str(events) + str(done) + str(system) + path.read_text()
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
+                page = browser.new_page()
+                page.goto(str(client.base_url) + '/#events')
+                page.get_by_label('管理员账号').fill(_ACCOUNT['username'])
+                page.get_by_label('密码', exact=True).fill(_ACCOUNT['password'])
+                page.get_by_role('button', name='登录', exact=True).click()
+                entry = page.locator('article')
+                expect(entry).to_have_count(1)
+                entry.get_by_text('查看详情').click()
+                expect(entry.get_by_text(trace, exact=True)).to_be_visible()
+                expect(entry.get_by_text(done['delivery_id'], exact=True)).to_be_visible()
+                expect(entry.get_by_text('投递任务 · 发送成功')).to_be_visible()
+                expect(entry.get_by_text('上次发送中断', exact=False)).to_be_visible()
+                assert 'example-channel' not in page.locator('body').inner_text()
+                browser.close()
 
 
 def test_retention_preserves_other_unfinished_states(serve, tmp_path):

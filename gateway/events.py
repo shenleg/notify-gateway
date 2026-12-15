@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Request
 
-from . import deliveries, rules, templates
+from . import deliveries, rules
 from .logs import redact
 from .store import Store
 
@@ -20,8 +20,11 @@ def initialize(db: sqlite3.Connection) -> None:
     db.execute('''CREATE TABLE IF NOT EXISTS events (
         trace_id TEXT PRIMARY KEY, source_id TEXT NOT NULL, event_id TEXT NOT NULL,
         received_at TEXT NOT NULL, envelope TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'pending', reason TEXT,
+        status TEXT NOT NULL DEFAULT 'pending', reason TEXT, rule_results TEXT,
         duplicates INTEGER NOT NULL DEFAULT 0, UNIQUE(source_id, event_id))''')
+    if 'rule_results' not in {row['name'] for row in db.execute('PRAGMA table_info(events)')}:
+        # 已结算事件没有逐条结果；保留旧原因，不用当前配置重算历史。
+        db.execute('ALTER TABLE events ADD COLUMN rule_results TEXT')
     db.execute("CREATE INDEX IF NOT EXISTS pending_events ON events(status) WHERE status='pending'")
     db.execute('CREATE INDEX IF NOT EXISTS event_retention_age ON events(received_at)')
     db.execute('''CREATE TABLE IF NOT EXISTS event_receipts (
@@ -67,17 +70,13 @@ def process_pending(store: Store) -> None:
         rows = db.execute("SELECT * FROM events WHERE status='pending'").fetchall()
         for row in rows:
             event = json.loads(row['envelope']) | {'source_id': row['source_id']}
-            channel_id, reason = rules.evaluate(event, config)
-            status = 'matched' if channel_id else 'unmatched'
-            if channel_id:
-                channel = next((c for c in config['channels'] if c['id'] == channel_id), None)
-                if channel and channel['enabled']:
-                    # 事件结算与队列入库不可拆分，否则两者之间强停会漏发或重复建任务。
-                    deliveries.enqueue(db, row['trace_id'], channel_id, channel['url'], templates.render(event))
-                else:
-                    reason += '，渠道不存在或未启用'
-            db.execute('UPDATE events SET status=?, reason=? WHERE trace_id=?',
-                       (status, reason, row['trace_id']))
+            plan = rules.evaluate(event, config)
+            # 事件结算与整批任务入库不可拆分，否则两者之间强停会漏发或重复建任务。
+            for task in plan['tasks']:
+                deliveries.enqueue(db, row['trace_id'], task['channel_id'], task['address'],
+                                   task['message'], subject=task['subject'])
+            db.execute('UPDATE events SET status=?, reason=?, rule_results=? WHERE trace_id=?',
+                       (plan['status'], plan['reason'], json.dumps(plan['results']), row['trace_id']))
 
 
 @admin.get('/events')
@@ -88,5 +87,7 @@ def _list(request: Request):
         records = []
         for row in rows:
             record = dict(row)
+            result = record.pop('rule_results')
+            record['rule_results'] = json.loads(result) if result else []
             records.append(json.loads(record.pop('envelope')) | record)
         return records
