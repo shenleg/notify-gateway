@@ -7,9 +7,9 @@ from importlib.util import find_spec
 from inspect import iscoroutinefunction, signature
 from pathlib import Path
 from runpy import run_path
-from typing import Annotated
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, Field, JsonValue
+from pydantic import BaseModel, Field, JsonValue, model_validator
 
 
 Text = Annotated[str, Field(pattern=r'\S')]
@@ -58,6 +58,40 @@ class Manifest(BaseModel, extra='forbid', strict=True):
             target = secrets if field.sensitive else public
             target[key] = value
         return public, secrets
+
+
+class ChannelManifest(Manifest):
+    """渠道清单必须声明固定业务地址，凭据不得放入地址；清单非法抛出 ValidationError。"""
+
+    @model_validator(mode='after')
+    def _address(self) -> Self:
+        field = self.settings.get('address')
+        if not field or not field.required or field.sensitive:
+            raise ValueError('渠道必须声明普通必填项 address')
+        return self
+
+
+@dataclass(frozen=True)
+class ChannelRequest:
+    """一次投递的固定地址、正文及标识；settings 仅含其余当前设置和凭据。构造不执行 I/O。"""
+
+    address: str
+    message: str
+    notification_id: str
+    delivery_id: str
+    settings: Mapping[str, str]
+
+
+SendStatus = Literal['success', 'connection_error', 'temporary', 'unknown', 'permanent']
+
+
+@dataclass(frozen=True)
+class SendResult:
+    """保存一次发送的结果分类、安全说明和可选 HTTP 状态码；构造不执行 I/O。"""
+
+    status: SendStatus
+    detail: str
+    http_status: int | None = None
 
 
 class SourceManifest(Manifest):

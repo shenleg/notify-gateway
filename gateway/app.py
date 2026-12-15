@@ -9,8 +9,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, channels, config, deliveries, events, logs, people, rules, sources, worker
-from .adapter_sdk import SourceManifest, discover
+from . import auth, channels, config, deliveries, events, external_channels, logs, people, rules, sources, worker
+from .adapter_sdk import ChannelManifest, SourceManifest, discover
 from .config_schema import ConfigError
 from .store import Store
 
@@ -28,6 +28,11 @@ def create_app() -> FastAPI:
     root = Path(os.getenv('GATEWAY_ADAPTERS', '/adapters'))
     app.state.source_adapters, app.state.source_errors = discover(
         root / 'sources', SourceManifest, 'parse', sources.BUILTINS)
+    app.state.channel_adapters, app.state.channel_errors = discover(
+        root / 'channels', ChannelManifest, 'send', {'webhook'})
+    for kind in app.state.channel_adapters:
+        store.register_instance('channels', kind, external_channels.Config.model_validate)
+    store.register_config_check(lambda value, db: external_channels.check(value, db, app.state.channel_adapters))
     for kind in app.state.source_adapters:
         store.register_instance('sources', kind, sources.ExternalConfig.model_validate)
     store.register_config('gateway_name', lambda value: _Settings(gateway_name=value))
@@ -89,7 +94,8 @@ def create_app() -> FastAPI:
     admin.include_router(deliveries.admin)
     admin.include_router(events.admin)
     hooks.include_router(sources.hooks)
-    logs.install(app, [f'外置来源 {folder} · {error}' for folder, error in app.state.source_errors.items()])
+    logs.install(app, [f'外置来源 {folder} · {error}' for folder, error in app.state.source_errors.items()]
+                 + [f'外置渠道 {folder} · {error}' for folder, error in app.state.channel_errors.items()])
     admin.include_router(logs.admin)
 
     @admin.get('/settings')
