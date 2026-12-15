@@ -1,6 +1,8 @@
 // 显示原投递任务和尝试，提供单条、选中批次及事件补发。
 import { useEffect, useState } from 'react';
 import { api } from './api';
+import { deliveryStatus as outcomes, RecordFilters } from './RecordFilters';
+import { TraceTimeline } from './TraceTimeline';
 
 type Delivery = {
   trace_id: string; notification_id: string; delivery_id: string; channel_id: string; address: string;
@@ -11,11 +13,6 @@ type Delivery = {
 };
 type Scope = { delivery_ids: string[] } | { trace_id: string };
 type Result = { queued: string[]; skipped: { delivery_id: string; reason: string }[] };
-const outcomes: Record<string, string> = {
-  pending: '待发送', sending: '发送中', success: '发送成功', unknown: '结果未知',
-  permanent: '永久失败', temporary: '暂时失败', connection_error: '连接失败', failed: '最终失败',
-  cancelled: '已取消', canceled: '已取消', recovery_hold: '恢复后待核对',
-};
 const unavailable: Record<string, string> = {
   success: '已成功', cancelled: '已取消', pending: '待发送', sending: '发送中',
   retry_scheduled: '等待自动重试', missing: '任务不存在', recovery_hold: '恢复后待核对',
@@ -24,7 +21,9 @@ const unavailable: Record<string, string> = {
 
 /** 显示全部最近任务或 traceId 对应的事件任务；revision 变化时刷新，失败时就地提示。 */
 export function DeliveryRecords({ traceId, revision }: { traceId?: string; revision?: object }) {
-  const path = 'admin/deliveries' + (traceId ? '?trace_id=' + encodeURIComponent(traceId) : '');
+  const [query, setQuery] = useState('');
+  const [timeline, setTimeline] = useState('');
+  const path = 'admin/deliveries?' + (traceId ? 'trace_id=' + encodeURIComponent(traceId) : query);
   const [tasks, setTasks] = useState<Delivery[]>();
   const [selected, setSelected] = useState<string[]>([]);
   const [result, setResult] = useState<Result>();
@@ -70,7 +69,18 @@ export function DeliveryRecords({ traceId, revision }: { traceId?: string; revis
     finally { setBusy(false); }
   }
 
+  function applyFilters(query: string) {
+    setTasks(undefined);
+    setSelected([]);
+    setResult(undefined);
+    setError('');
+    setTimeline('');
+    setQuery(query);
+    setRefresh(value => value + 1);
+  }
+
   return <div className="delivery-records">
+    {!traceId && <RecordFilters onApply={applyFilters} />}
     <div className="resend-actions">
       {!traceId && <button className="plain" disabled={busy} onClick={() => {
         setError(''); setRefresh(value => value + 1);
@@ -106,6 +116,11 @@ export function DeliveryRecords({ traceId, revision }: { traceId?: string; revis
           ? <button className="plain" disabled={busy || !!loadError} onClick={() => void resend({ delivery_ids: [task.delivery_id] })}>补发此任务</button>
           : <small>{unavailable[task.resend_blocked_reason] || '当前状态'}，不可补发</small>}
       </div>
+      {!traceId && <>
+        <button className="plain" onClick={() => setTimeline(task.delivery_id)}>查看时间线</button>
+        {timeline === task.delivery_id && <TraceTimeline path={`admin/deliveries/${encodeURIComponent(timeline)}/timeline`}
+          onClose={() => setTimeline('')} />}
+      </>}
       <dl>
         {!traceId && <><dt>追踪 ID</dt><dd>{task.trace_id}</dd></>}
         <dt>通知标识</dt><dd>{task.notification_id}</dd>

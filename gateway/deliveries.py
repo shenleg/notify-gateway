@@ -10,8 +10,8 @@ from pydantic import BaseModel, Field
 
 from .delivery_result import SendResult
 from .notification_controls import control_predicate, delivery_mode
-from .resend import blocked_reason
 from .store import Store
+from .trace import query_records
 
 admin = APIRouter()
 _RETRYABLE = ('temporary', 'unknown', 'connection_error')
@@ -52,9 +52,15 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
     db.execute('CREATE INDEX IF NOT EXISTS trace_notifications ON notifications(trace_id)')
     db.execute('''CREATE TABLE IF NOT EXISTS deliveries (
         delivery_id TEXT PRIMARY KEY, notification_id TEXT NOT NULL, channel_id TEXT NOT NULL,
-        address TEXT NOT NULL, message TEXT NOT NULL, subject TEXT, created_at TEXT NOT NULL,
+        channel_type TEXT NOT NULL DEFAULT 'webhook',
+        address TEXT NOT NULL, message TEXT NOT NULL, subject TEXT, rule_id TEXT, created_at TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'pending')''')
     columns = {row['name'] for row in db.execute('PRAGMA table_info(deliveries)')}
+    if 'channel_type' not in columns:
+        # 集成基线只会创建正式出站 Webhook 任务，不从可能已变更的实例反推旧任务类型。
+        db.execute("ALTER TABLE deliveries ADD COLUMN channel_type TEXT NOT NULL DEFAULT 'webhook'")
+    if 'rule_id' not in columns:
+        db.execute('ALTER TABLE deliveries ADD COLUMN rule_id TEXT')
     if 'subject' not in columns:
         # 历史通知没有独立主题；不能用当前模板为旧任务补写内容。
         db.execute('ALTER TABLE deliveries ADD COLUMN subject TEXT')
@@ -63,7 +69,7 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
         db.execute('ALTER TABLE deliveries ADD COLUMN next_retry_at TEXT')
     if 'recovery_status' not in columns:
         db.execute('ALTER TABLE deliveries ADD COLUMN recovery_status TEXT')
-    for name, kind in {'source_id': 'TEXT', 'event_type': 'TEXT', 'rule_id': 'TEXT',
+    for name, kind in {'source_id': 'TEXT', 'event_type': 'TEXT',
                        'cancellation_reason': 'TEXT', 'suppress_retry': 'INTEGER NOT NULL DEFAULT 0'}.items():
         if name not in columns:
             db.execute(f'ALTER TABLE deliveries ADD COLUMN {name} {kind}')
@@ -88,16 +94,16 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
 
 
 def enqueue(db: sqlite3.Connection, trace_id: str, channel_id: str, address: str, message: str,
-            subject: str | None = None, *, source_id: str, event_type: str, rule_id: str) -> None:
-    """在事件结算事务 db 内为 trace_id 固定实例、地址、正文、可选邮件主题及策略归属；无返回值，写入错误透传。"""
+            subject: str | None = None, *, source_id: str, event_type: str, rule_id: str, channel_type: str) -> None:
+    """在 db 的事件结算事务为 trace_id 固定渠道、地址、内容及策略归属；无返回值，写入错误透传。"""
     notification_id = uuid4().hex
     db.execute('INSERT INTO notifications(notification_id,trace_id,target) VALUES (?,?,?)',
                (notification_id, trace_id, address))
-    db.execute('''INSERT INTO deliveries(delivery_id,notification_id,channel_id,address,message,subject,created_at,
-                                            source_id,event_type,rule_id)
-                  VALUES (?,?,?,?,?,?,?,?,?,?)''',
-               (uuid4().hex, notification_id, channel_id, address, message, subject, datetime.now(UTC).isoformat(),
-                source_id, event_type, rule_id))
+    db.execute('''INSERT INTO deliveries(delivery_id,notification_id,channel_id,channel_type,address,message,
+                                            subject,created_at,source_id,event_type,rule_id)
+                  VALUES (?,?,?,?,?,?,?,?,?,?,?)''',
+               (uuid4().hex, notification_id, channel_id, channel_type, address, message, subject,
+                datetime.now(UTC).isoformat(), source_id, event_type, rule_id))
 
 
 def claim(db: sqlite3.Connection) -> tuple[dict | None, float | None]:
@@ -117,7 +123,7 @@ def claim(db: sqlite3.Connection) -> tuple[dict | None, float | None]:
             return None, delay
         delivery_id = pending['delivery_id']
     task = db.execute("""UPDATE deliveries SET status='sending', next_retry_at=NULL WHERE delivery_id=?
-                         RETURNING delivery_id, notification_id, channel_id, address, message""",
+                         RETURNING delivery_id, notification_id, channel_id, channel_type, address, message""",
                       (delivery_id,)).fetchone()
     db.execute("INSERT INTO attempts(delivery_id, started_at, status) VALUES (?, ?, 'sending')",
                (delivery_id, now.isoformat()))
@@ -152,26 +158,8 @@ def finish(db: sqlite3.Connection, delivery_id: str, result: SendResult, store: 
 
 @admin.get('/deliveries')
 def _list(request: Request, trace_id: str | None = None):
-    with request.app.state.store.transaction(write=False) as db:
-        query = '''SELECT n.trace_id, n.target, d.* FROM deliveries d
-                   JOIN notifications n ON n.notification_id=d.notification_id'''
-        # 最近记录与事件首屏同为 100 条，按追踪 ID 查看时不能截断这次事件的任务。
-        if trace_id is None:
-            rows = db.execute(query + ' ORDER BY d.rowid DESC LIMIT 100')
-        else:
-            rows = db.execute(query + ' WHERE n.trace_id=? ORDER BY d.rowid', (trace_id,))
-        records = []
-        for row in rows:
-            attempts = db.execute('SELECT * FROM attempts WHERE delivery_id=? ORDER BY id',
-                                  (row['delivery_id'],))
-            record = dict(row)
-            record.pop('suppress_retry')
-            record.pop('retry_after_attempt_id')
-            mode = delivery_mode(db, row['delivery_id'])
-            record['resend_blocked_reason'] = blocked_reason(
-                row['status'], row['next_retry_at'], row['recovery_status'], mode)
-            records.append(record | {'attempts': [dict(item) for item in attempts], 'control_mode': mode})
-        return records
+    return query_records(request.app.state.store, 'deliveries', request.query_params,
+                         limit=None if trace_id is not None else 100)
 
 
 class _RecoveryChoice(BaseModel, extra='forbid'):

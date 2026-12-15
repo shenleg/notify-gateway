@@ -2,8 +2,10 @@
 
 import os
 import socket
+import sqlite3
 import time
-from datetime import datetime
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from threading import Event
 
 import yaml
@@ -120,6 +122,150 @@ def test_crash_in_flight_then_during_backoff(serve, tmp_path):
             assert first == waiting['attempts'][0] and first['status'] == 'unknown'
             assert second['started_at'] >= waiting['next_retry_at'] and second['status'] == 'success'
             assert len(received) == 2 and received[0][2] == received[1][2]
+
+
+def _age_retention_fixtures(home, traces):
+    """将隔离目录 home 中指定 traces 和日志的写入时间倒推两天；无返回值，数据库错误透传。"""
+    past = (datetime.now(UTC) - timedelta(days=2)).isoformat()
+    with closing(sqlite3.connect(home / 'data/gateway.sqlite3')) as db, db:
+        for trace in traces:
+            db.execute('UPDATE events SET received_at=? WHERE trace_id=?', (past, trace))
+            db.execute('''UPDATE deliveries SET created_at=? WHERE notification_id IN
+                          (SELECT notification_id FROM notifications WHERE trace_id=?)''', (past, trace))
+            db.execute('''UPDATE attempts SET started_at=?, finished_at=
+                          CASE WHEN finished_at IS NOT NULL THEN ? END WHERE delivery_id IN
+                          (SELECT d.delivery_id FROM deliveries d JOIN notifications n
+                           ON d.notification_id=n.notification_id WHERE n.trace_id=?)''', (past, past, trace))
+        db.execute('UPDATE audit SET time=?', (past,))
+    with closing(sqlite3.connect(home / 'logs/runtime.sqlite3')) as db, db:
+        db.execute('UPDATE system SET time=?', (past,))
+        db.execute('UPDATE access SET time=?', (past,))
+
+
+def test_hot_retention_keeps_unfinished_delivery_through_restart(serve, tmp_path):
+    """热加载清理旧终态；跨期的中断投递仍能重启重试，保留原始尝试且不暴露凭据。"""
+    release = Event()
+    release.set()
+    responses = iter([202, None, 202])
+    with _receiver(lambda: next(responses), release=release) as (url, received):
+        with serve(crash=True) as client:
+            rule, old = _send(client, tmp_path, url, [12])
+            _wait_task(client, old, 'success')
+            release.clear()
+            trace = _push(client, rule['source_id'], payload=_MAIN | {'after': 'f' * 40}).json()['trace_id']
+            sending = _wait_task(client, trace, 'sending')
+            deadline = time.monotonic() + 2
+            while len(received) < 2 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert len(received) == 2
+        release.set()
+        _age_retention_fixtures(tmp_path, (old, trace))
+        with serve() as client:
+            client.post('/api/login', json=_ACCOUNT).raise_for_status()
+            waiting = _wait_task(client, trace, 'unknown')
+            assert client.get('/api/admin/deliveries', params={'trace_id': old}).json()
+            assert len(client.get('/api/admin/logs/system').json()) == 2
+            assert any(item['action'] == 'setup' for item in client.get('/api/admin/audit').json())
+            path = tmp_path / 'config/gateway.yaml'
+            path.write_text(yaml.safe_dump(yaml.safe_load(path.read_text()) | {'retention_days': 1}))
+            # 热加载由空闲维护线程主动检测，而非查询历史时才清理。
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                system = client.get('/api/admin/logs/system').raise_for_status().json()
+                if any('历史清理' in item['message'] for item in system):
+                    break
+                time.sleep(0.05)
+            else:
+                raise AssertionError('热加载后未执行历史清理')
+            assert [item['message'] for item in system if item['message'] == '网关启动'] == ['网关启动']
+            assert not any(item['action'] == 'setup' for item in client.get('/api/admin/audit').json())
+            assert client.get('/api/admin/deliveries', params={'trace_id': old}).json() == []
+            events = client.get('/api/admin/events').raise_for_status().json()
+            assert trace in {event['trace_id'] for event in events} and old not in {event['trace_id'] for event in events}
+            assert _wait_task(client, trace, 'unknown') == waiting
+            done = _wait_task(client, trace, 'success', timeout=15)
+            assert done['delivery_id'] == sending['delivery_id']
+            assert done['attempts'][0] == waiting['attempts'][0]
+            assert received[1][2] == received[2][2]
+            duplicate = _push(client, rule['source_id'], payload=_MAIN).raise_for_status().json()
+            assert duplicate == {'trace_id': old, 'duplicate': True}
+            assert client.get('/api/admin/deliveries', params={'trace_id': old}).json() == []
+            assert 'example-channel' not in str(events) + str(done) + str(system) + path.read_text()
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
+                page = browser.new_page()
+                page.goto(str(client.base_url) + '/#events')
+                page.get_by_label('管理员账号').fill(_ACCOUNT['username'])
+                page.get_by_label('密码', exact=True).fill(_ACCOUNT['password'])
+                page.get_by_role('button', name='登录', exact=True).click()
+                entry = page.locator('article')
+                expect(entry).to_have_count(1)
+                entry.get_by_text('查看详情').click()
+                expect(entry.get_by_text(trace, exact=True)).to_be_visible()
+                expect(entry.get_by_text(done['delivery_id'], exact=True)).to_be_visible()
+                expect(entry.get_by_text('投递任务 · 发送成功')).to_be_visible()
+                expect(entry.get_by_text('上次发送中断', exact=False)).to_be_visible()
+                assert 'example-channel' not in page.locator('body').inner_text()
+                browser.close()
+
+
+def test_retention_expires_filtered_event_without_delivery(serve, tmp_path):
+    """过滤是已结算的事件结果，到期后清理时间线但保留原去重回执。"""
+    with _receiver() as (url, received), serve() as client:
+        _login(client, tmp_path)
+        binding = _bind(client, url)
+        client.put('/api/admin/rules', json=[{
+            'id': 'bot-only', 'enabled': True, 'source_id': binding['source_id'], 'event_type': 'gitea.push',
+            'conditions': [{'field': 'actor', 'op': 'eq', 'value': 'bot'}],
+            'channel_ids': [binding['channel_id']],
+        }]).raise_for_status()
+        source = binding['source_id']
+        trace = _push(client, source, payload=_MAIN).raise_for_status().json()['trace_id']
+        timeline = f'/api/admin/events/{trace}/timeline'
+        assert client.get(timeline).raise_for_status().json()['event']['status'] == 'filtered'
+        _age_retention_fixtures(tmp_path, (trace,))
+        client.put('/api/admin/logs/retention', json={'retention_days': 1}).raise_for_status()
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            if client.get(timeline).status_code == 404:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError('到期的过滤事件仍保留处理时间线')
+        assert _push(client, source, payload=_MAIN).raise_for_status().json() == {'trace_id': trace, 'duplicate': True}
+        assert not received
+
+
+def test_retention_preserves_other_unfinished_states(serve, tmp_path):
+    """独立造数验证旧暂停、恢复待确认、待发和仍在发送的投递，不影响期限内已完成任务。"""
+    with _receiver() as (url, _), serve() as client:
+        rule, original = _send(client, tmp_path, url, [])
+        _wait_task(client, original, 'success')
+        states = ('paused', 'recovery_hold', 'pending', 'sending')
+        traces = {}
+        for index, state in enumerate(states):
+            trace = _push(client, rule['source_id'], payload=_MAIN | {'after': str(index) * 40}).json()['trace_id']
+            _wait_task(client, trace, 'success')
+            traces[state] = trace
+        _age_retention_fixtures(tmp_path, traces.values())
+        with closing(sqlite3.connect(tmp_path / 'data/gateway.sqlite3')) as db, db:
+            for state, trace in traces.items():
+                db.execute('''UPDATE deliveries SET status=? WHERE notification_id IN
+                              (SELECT notification_id FROM notifications WHERE trace_id=?)''', (state, trace))
+        client.put('/api/admin/logs/retention', json={'retention_days': 1}).raise_for_status()
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            if any('历史清理' in row['message'] for row in client.get('/api/admin/logs/system').json()):
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError('保存期限后未执行历史清理')
+        visible = {event['trace_id'] for event in client.get('/api/admin/events').raise_for_status().json()}
+        assert visible >= {original, *traces.values()}
+        for trace in traces.values():
+            [task] = client.get('/api/admin/deliveries', params={'trace_id': trace}).raise_for_status().json()
+            assert task['attempts']
+        _wait_task(client, original, 'success')
 
 
 def test_permanent_rejection_does_not_retry(serve, tmp_path):

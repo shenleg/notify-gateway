@@ -86,6 +86,10 @@ def install(app: FastAPI, startup_errors: Iterable[str] = ()) -> None:
             path TEXT NOT NULL, status INTEGER NOT NULL, duration_ms REAL NOT NULL)''')
         db.execute('''CREATE TABLE IF NOT EXISTS system (
             id INTEGER PRIMARY KEY, time TEXT NOT NULL, level TEXT NOT NULL, message TEXT NOT NULL)''')
+        for table in ('access', 'system'):
+            if 'trace_id' not in {row['name'] for row in db.execute(f'PRAGMA table_info({table})')}:
+                db.execute(f'ALTER TABLE {table} ADD COLUMN trace_id TEXT')
+            db.execute(f'CREATE INDEX IF NOT EXISTS {table}_trace ON {table}(trace_id)')
         started = datetime.now(UTC).isoformat()
         db.execute('INSERT INTO system(time, level, message) VALUES (?, ?, ?)',
                    (started, 'INFO', '网关启动'))
@@ -122,24 +126,50 @@ def install(app: FastAPI, startup_errors: Iterable[str] = ()) -> None:
             safe = redact(diagnostic, app.state.sensitive_fields)
             try:
                 await asyncio.to_thread(_write_access, home, safe['method'], safe['path'],
-                                        response.status_code, elapsed, safe.get('error'))
+                                        response.status_code, elapsed, safe.get('error'),
+                                        getattr(request.state, 'trace_id', None))
             except sqlite3.Error:
                 # 管理审计已随业务事务提交；独立访问日志故障不能让客户端重试已成功的动作。
                 print('运行日志写入失败，请检查日志目录', file=sys.stderr)
         return response
 
 
-def _write_access(home, method, path, status, elapsed, error):
+def _write_access(home, method, path, status, elapsed, error, trace_id):
     # 严格白名单，不读取请求头、Cookie、查询串和正文。
     now = datetime.now(UTC).isoformat()
     with closing(_connect(home)) as db, db:
-        db.execute('INSERT INTO access(time, method, path, status, duration_ms) VALUES (?, ?, ?, ?, ?)',
-                   (now, method, path, status, round(elapsed, 2)))
+        db.execute('INSERT INTO access(time, method, path, status, duration_ms, trace_id) VALUES (?, ?, ?, ?, ?, ?)',
+                   (now, method, path, status, round(elapsed, 2), trace_id))
         if status >= 500:
             message = f'{method} {path} · HTTP {status}'
             if error:
                 message += f' · {error}'
-            db.execute('INSERT INTO system(time, level, message) VALUES (?, ?, ?)', (now, 'ERROR', message))
+            db.execute('INSERT INTO system(time, level, message, trace_id) VALUES (?, ?, ?, ?)',
+                       (now, 'ERROR', message, trace_id))
+
+
+def prune_history(home: Path, cutoff: str, business_counts: tuple[int, ...]) -> None:
+    """清理 home 中早于 cutoff 的运行日志并汇总 business_counts；无返回值，存储错误透传。"""
+    with closing(_connect(home)) as db, db:
+        access = db.execute('DELETE FROM access WHERE time < ?', (cutoff,)).rowcount
+        system = db.execute('DELETE FROM system WHERE time < ?', (cutoff,)).rowcount
+        if any((*business_counts, access, system)):
+            attempts, deliveries, notifications, events, audit, tests = business_counts
+            message = (f'历史清理：事件 {events}，通知 {notifications}，投递 {deliveries}，尝试 {attempts}，'
+                       f'操作 {audit}，渠道测试 {tests}，系统日志 {system}，访问日志 {access}')
+            db.execute('INSERT INTO system(time, level, message) VALUES (?, ?, ?)',
+                       (datetime.now(UTC).isoformat(), 'INFO', message))
+
+
+def report_retention_error(home: Path) -> None:
+    """向 home 的运行日志写入不含原始异常的固定诊断；无返回值，存储不可用时改写标准错误。"""
+    message = '历史清理未完成，将重试；请检查存储状态'
+    try:
+        with closing(_connect(home)) as db, db:
+            db.execute('INSERT INTO system(time, level, message) VALUES (?, ?, ?)',
+                       (datetime.now(UTC).isoformat(), 'ERROR', message))
+    except sqlite3.Error:
+        print(message, file=sys.stderr)
 
 
 @admin.get('/access')
@@ -160,3 +190,10 @@ def _system(request: Request):
     with closing(_connect(request.app.state.store.home)) as db:
         recent = db.execute('SELECT * FROM system ORDER BY id DESC LIMIT ?', (_RECENT,))
         return [dict(row) for row in recent][::-1]
+
+
+def for_trace(home: Path, trace_id: str) -> list[dict]:
+    """返回 home 中与 trace_id 精确关联的访问和系统日志；查询失败透传。"""
+    with closing(_connect(home)) as db:
+        return [dict(row) | {'kind': kind} for kind in ('access', 'system')
+                for row in db.execute(f'SELECT * FROM {kind} WHERE trace_id=? ORDER BY id', (trace_id,))]

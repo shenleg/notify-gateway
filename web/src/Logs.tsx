@@ -14,11 +14,13 @@ const actions: Record<string, string> = {
   'rule.enable': '启用推送规则', 'rule.disable': '停用推送规则', 'rule.update': '修改推送规则',
   'rules.update': '保存路由规则',
   'template.create': '新增消息模板', 'template.update': '修改消息模板',
-  'retry.update': '修改重试策略', 'delivery.resend': '补发投递任务',
+  'retry.update': '修改重试策略', 'delivery.resend': '补发投递任务', 'retention.update': '修改历史留存期限',
   'notification_control.close': '关闭通知', 'notification_control.pause': '暂停投递',
   'notification_control.open': '开启通知或恢复投递',
   channel_create: '新增渠道', channel_update: '修改渠道', channel_test: '测试发送',
   'rules.simulate': '模拟规则', 'rules.test': '规则测试发送', 'templates.test': '模板测试发送',
+  'nwt.create': '新增内网通实例', 'nwt.update': '修改内网通实例', 'nwt.rotate_token': '更换内网通令牌',
+  'nwt.health': '检查内网通连接', 'nwt.test_send': '测试内网通发送',
   setup: '初始化网关', login: '登录', logout: '退出', settings: '修改网关名称', log_settings: '修改日志脱敏字段',
   backup: '创建备份', restore: '恢复备份', 'restore.retry': '确认再次尝试恢复的投递任务',
 };
@@ -153,7 +155,46 @@ function SensitiveFields({ onSaved }: { onSaved: () => void }) {
   </section>;
 }
 
-/** 返回分类日志页面；无需参数，读取失败时就地提示，系统日志自动重试。 */
+function RetentionSettings({ onSaved }: { onSaved: () => void }) {
+  const [saved, setSaved] = useState<number>();
+  const [days, setDays] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [updated, setUpdated] = useState(false);
+  type Settings = { retention_days: number };
+  function apply(settings: Settings) {
+    setSaved(settings.retention_days);
+    setDays(String(settings.retention_days));
+  }
+  useEffect(() => {
+    api<Settings>('admin/logs/retention').then(apply).catch(err => setError(err.message));
+  }, []);
+  return <section>
+    <form onSubmit={async event => {
+      event.preventDefault();
+      setBusy(true);
+      setError('');
+      try {
+        apply(await api<Settings>('admin/logs/retention', 'PUT', { retention_days: Number(days) }));
+        setUpdated(true);
+        onSaved();
+      } catch (err) { setError((err as Error).message); }
+      finally { setBusy(false); }
+    }}>
+      <label>历史留存天数<input type="number" min="1" step="1" required value={days}
+        disabled={busy || saved === undefined} onChange={event => {
+          setDays(event.target.value);
+          setUpdated(false);
+        }} /></label>
+      <button disabled={busy || saved === undefined || saved === Number(days)}>保存留存设置</button>
+    </form>
+    <p>到期历史将自动清理，未完成任务及其关联记录不受影响。</p>
+    {error && <div role="alert">{error}</div>}
+    {updated && <div role="status" className="success">留存设置已保存</div>}
+  </section>;
+}
+
+/** 返回分类日志及留存设置；无需参数，读取失败时就地提示，系统日志自动重试。 */
 export function Logs() {
   const [category, setCategory] = useState(categories[0]);
   const [paused, setPaused] = useState(false);
@@ -172,5 +213,6 @@ export function Logs() {
       {category === '访问日志' && <AccessTable key={revision} />}
     </section>
     <SensitiveFields onSaved={() => setRevision(current => current + 1)} />
+    <RetentionSettings onSaved={() => setRevision(current => current + 1)} />
   </>;
 }

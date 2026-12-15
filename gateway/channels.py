@@ -8,7 +8,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import webhook
+from . import adapter_settings, external_channels, webhook
 from .config_schema import ConfigError
 from .delivery_result import SendResult
 from .store import Store
@@ -60,6 +60,12 @@ def check_tokens(config: dict, db: sqlite3.Connection) -> None:
                 raise ConfigError(f'channels[{index}].url：请在渠道表单为该地址指定令牌')
 
 
+@admin.get('/adapters')
+def _catalog(request: Request):
+    state = request.app.state
+    return {'adapters': [a.manifest for a in state.channel_adapters.values()], 'errors': state.channel_errors}
+
+
 @admin.get('')
 def _list(request: Request):
     store = request.app.state.store
@@ -67,16 +73,18 @@ def _list(request: Request):
 
 
 @admin.post('', status_code=201)
-def _create(request: Request, form: _WebhookForm):
+def _create(request: Request, form: _WebhookForm | external_channels.Form):
     return _save(request, form, None)
 
 
 @admin.put('/{channel_id}')
-def _update(request: Request, channel_id: str, form: _WebhookForm):
+def _update(request: Request, channel_id: str, form: _WebhookForm | external_channels.Form):
     return _save(request, form, channel_id)
 
 
-def _save(request: Request, form: _WebhookForm, channel_id: str | None):
+def _save(request: Request, form: _WebhookForm | external_channels.Form, channel_id: str | None):
+    if isinstance(form, external_channels.Form):
+        return _save_external(request, form, channel_id)
     store: Store = request.app.state.store
     try:
         webhook.parse_address(form.url)
@@ -108,6 +116,30 @@ def _save(request: Request, form: _WebhookForm, channel_id: str | None):
     return channel
 
 
+def _save_external(request, form, channel_id):
+    adapter = request.app.state.channel_adapters.get(form.type)
+    if not adapter:
+        raise HTTPException(422, '外置渠道不可用')
+    store = request.app.state.store
+    with store.transaction() as db:
+        config = store.read_config()
+        if channel_id:
+            channel = _find(config, channel_id)
+            if not channel or channel['type'] != form.type:
+                raise HTTPException(404, '未找到该外置渠道实例')
+        else:
+            channel = {'id': uuid4().hex, 'type': form.type}
+            config['channels'].append(channel)
+        channel.update(name=form.name, enabled=form.enabled)
+        try:
+            adapter_settings.update(db, 'channel', channel, adapter.manifest, form.settings)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        store.audit(db, request.state.actor, 'channel_update' if channel_id else 'channel_create')
+        store.write_config(config)
+    return channel
+
+
 class _TestTarget(BaseModel, extra='forbid'):
     channel_id: str = Field(min_length=1)
 
@@ -116,18 +148,36 @@ def _find(config: dict, channel_id: str) -> dict | None:
     return next((item for item in config['channels'] if item['id'] == channel_id), None)
 
 
-def send_once(store: Store, *, channel_id: str, address: str, message: str,
-              notification_id: str, delivery_id: str) -> SendResult:
-    """按任务固定地址、正文和标识发送一次，用实例 ID 读取当前凭据。
+def resolve_address(channel: dict) -> str:
+    """从已验证的 channel 配置返回应写入任务快照的固定地址；缺少结构时抛 KeyError。"""
+    return channel['settings']['address'] if 'settings' in channel else channel['url']
 
-    返回供调度器记录的脱敏结果；配置或存储读取异常透传，不在发送期间持锁。
+
+def send_once(store: Store, adapters: external_channels.Registry, *, channel_id: str,
+              address: str, message: str, notification_id: str, delivery_id: str, channel_type: str) -> SendResult:
+    """按任务固定的渠道类型、地址、正文和标识发送一次，用实例 ID 读取当前凭据。
+
+    返回供调度器记录的脱敏结果；存储读取异常透传，不在发送期间持锁。
     """
     with store.transaction(write=False) as db:
         channel = _find(store.read_config(), channel_id)
-        if not channel or not channel['enabled'] or channel['type'] != 'webhook':
+        if not channel or not channel['enabled']:
             return SendResult('permanent', '渠道不存在或未启用')
+        if channel['type'] != channel_type:
+            return SendResult('permanent', '渠道类型已变更，不能执行原投递任务')
+        adapter = None
         token = None
-        if channel['auth'] == 'bearer':
+        if channel['type'] != 'webhook':
+            adapter = adapters.get(channel['type'])
+            if not adapter:
+                return SendResult('permanent', '外置渠道不可用')
+            if resolve_address(channel) != address:
+                return SendResult('permanent', '外置渠道配置不再授权此投递地址')
+            try:
+                values = adapter_settings.read(db, 'channel', channel, adapter.manifest)
+            except ValueError:
+                return SendResult('permanent', '外置渠道设置或凭据无效')
+        elif channel['auth'] == 'bearer':
             row = db.execute('SELECT token, url FROM auth.channel_tokens WHERE channel_id=?',
                              (channel_id,)).fetchone()
             if not row:
@@ -136,20 +186,27 @@ def send_once(store: Store, *, channel_id: str, address: str, message: str,
             if row['url'] != address:
                 return SendResult('permanent', '渠道凭据未授权此投递地址')
             token = row['token']
+    if adapter:
+        return external_channels.send_once(adapter, address=address, message=message,
+                                           notification_id=notification_id, delivery_id=delivery_id,
+                                           values=values)
     return webhook.send_once(address=address, token=token, message=message,
                              notification_id=notification_id, delivery_id=delivery_id)
 
 
-def send_test(store: Store, *, target_channel_id: str, message: str, actor: str, action: str) -> SendResult:
+def send_test(store: Store, adapters: external_channels.Registry, *, target_channel_id: str, message: str,
+              actor: str, action: str) -> SendResult:
     """仅向显式选定的已启用实例发送 message，返回单次结果并为 actor 留下测试审计。
 
     action 为调用方的固定审计标识；目标无效抛出 HTTPException，存储异常透传。不创建正式任务。
+    内网通仍使用自己的测试入口，显式指定单聊或群聊目标。
     """
     channel = _find(store.read_config(), target_channel_id)
-    if not channel or not channel['enabled'] or channel['type'] != 'webhook':
-        raise HTTPException(422, '请选择已启用的 Webhook 测试目标')
-    result = send_once(store, channel_id=target_channel_id, address=channel['url'],
-                       message=message, notification_id=uuid4().hex, delivery_id=uuid4().hex)
+    if not channel or not channel['enabled'] or channel['type'] == 'nwt':
+        raise HTTPException(422, '请选择已启用的测试目标')
+    result = send_once(store, adapters, channel_id=target_channel_id, address=resolve_address(channel),
+                       channel_type=channel['type'], message=message, notification_id=uuid4().hex,
+                       delivery_id=uuid4().hex)
     with store.transaction() as db:
         # 测试不进入正式事件或投递队列，也不改变正式投递的统计结果。
         db.execute('''INSERT INTO channel_tests(time, channel_id, name, status, detail, http_status)
@@ -162,7 +219,8 @@ def send_test(store: Store, *, target_channel_id: str, message: str, actor: str,
 
 @admin.post('/test')
 def _test(request: Request, target: _TestTarget):
-    return send_test(request.app.state.store, target_channel_id=target.channel_id,
+    return send_test(request.app.state.store, request.app.state.channel_adapters,
+                     target_channel_id=target.channel_id,
                      message='通知网关测试消息', actor=request.state.actor, action='channel_test')
 
 

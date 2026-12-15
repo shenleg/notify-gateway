@@ -93,10 +93,11 @@ def check_bindings(config: dict, db: sqlite3.Connection) -> None:
         template_id = item.get('template_id')
         path = f'rules[{i}].template_id'
         try:
-            templates.resolve(config, template_id)
+            template = templates.resolve(config, template_id)
         except templates.TemplateError as exc:
             raise ConfigError(f'{path}：{exc}') from None
-        if template_id == 'gitea-push' and item['event_type'] != 'gitea.push':
+        required_type = 'gitea.push' if template_id == 'gitea-push' else template.get('event_type')
+        if required_type and item['event_type'] != required_type:
             raise ConfigError(f'{path}：模板不适用于此事件类型')
     if 'push_rule' in config:
         rule = PushRule.model_validate(config['push_rule'])
@@ -133,7 +134,7 @@ def _match(event, rule, push):
 
 def evaluate(event: dict, config: dict, *, is_closed=None) -> dict:
     """按配置 config 试算统一 event，返回状态、逐条原因和去重任务；is_closed 可判断规则或渠道是否关闭，不写入或发送；非法规则抛出 ValidationError。"""
-    channels = {item['id']: item for item in config['channels']}
+    instances = {item['id']: item for item in config['channels']}
     results, tasks = [], []
     seen = set()
     status = 'unmatched'
@@ -143,6 +144,7 @@ def evaluate(event: dict, config: dict, *, is_closed=None) -> dict:
         outcome, reason = _match(event, rule, push)
         if outcome == 'filtered' and status == 'unmatched':
             status = 'filtered'
+        render_failed = False
         if outcome == 'matched':
             status = 'matched'
             blocked = 0
@@ -152,15 +154,16 @@ def evaluate(event: dict, config: dict, *, is_closed=None) -> dict:
                     blocked += 1
                     reason += f'，{channel_id} 已关闭通知'
                     continue
-                channel = channels.get(channel_id)
+                channel = instances.get(channel_id)
                 if not channel or not channel['enabled']:
                     reason += f'，{channel_id} 渠道不存在或未启用'
                     continue
-                address = channel['url']
+                address = channels.resolve_address(channel)
                 try:
                     message = templates.render_message(event, config, rule.template_id, channel['type'])
                 except templates.TemplateError as exc:
                     # 缺字段只影响当前渠道，不能让整批待处理事件不断回滚。
+                    render_failed = True
                     reason += f'，{channel_id} 模板渲染失败：{exc}'
                     continue
                 # 以渠道真正发出的内容比较，不看模板标识或不适用的主题。
@@ -169,13 +172,14 @@ def evaluate(event: dict, config: dict, *, is_closed=None) -> dict:
                     reason += f'，{channel_id} 重复通知已合并'
                     continue
                 seen.add(key)
-                tasks.append({'rule_id': rule.id, 'channel_id': channel_id, 'address': address,
+                tasks.append({'rule_id': rule.id, 'channel_id': channel_id, 'channel_type': channel['type'],
+                              'address': address,
                               'message': message.body, 'subject': message.subject})
             if rule.stop and not rule_closed:
                 outcome, reason = 'stopped', reason + '，停止后续匹配'
             elif blocked == len(rule.channel_ids):
                 outcome = 'closed'
-        results.append({'rule_id': rule.id, 'status': outcome, 'reason': reason})
+        results.append({'rule_id': rule.id, 'status': outcome, 'reason': reason, **({'render_failed': True} if render_failed else {})})
         if outcome == 'stopped':
             break
     summary = '；'.join(f"{r['rule_id']}：{r['reason']}" for r in results)
@@ -247,7 +251,8 @@ def _test(request: Request, form: _RuleTest):
     if form.task_index >= len(tasks):
         raise HTTPException(422, '没有可测试的消息，请重新模拟')
     # 只复用模拟正文；正式实例及地址都不能流入测试发送。
-    return channels.send_test(request.app.state.store, target_channel_id=form.target_channel_id,
+    return channels.send_test(request.app.state.store, request.app.state.channel_adapters,
+                              target_channel_id=form.target_channel_id,
                               message=tasks[form.task_index]['message'], actor=request.state.actor,
                               action='rules.test')
 

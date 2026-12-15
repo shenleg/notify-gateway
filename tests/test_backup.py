@@ -289,7 +289,7 @@ def test_pending_event_stays_held_after_restore(serve, tmp_path):
             page.get_by_label('密码', exact=True).fill(_ACCOUNT['password'])
             page.get_by_role('button', name='登录', exact=True).click()
             page.get_by_role('link', name='事件记录').click()
-            expect(page.get_by_text('恢复后待核对', exact=True)).to_be_visible()
+            expect(page.locator('article').get_by_text('恢复后待核对', exact=True)).to_be_visible()
             page.get_by_text('查看详情', exact=True).click()
             expect(page.get_by_text('原机可能已发送', exact=False)).to_be_visible()
             expect(page.get_by_role('button', name='再次尝试此任务')).to_have_count(0)

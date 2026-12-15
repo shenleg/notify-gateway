@@ -120,7 +120,7 @@ class Store:
         previous = self.current_version(db)
         try:
             config = parse_yaml(self.config_path.read_text())
-            self._schema.validate(config, db)
+            self._schema.validate(config, db, yaml.safe_load(previous['yaml']) if previous else None)
         except ConfigError as exc:
             self.config_error = str(exc)
         except (OSError, UnicodeError):
@@ -147,7 +147,9 @@ class Store:
     def write_config(self, config: dict) -> None:
         """在调用方写事务中原子替换完整配置；序列化或落盘失败抛出并保留原文件。"""
         # 所有表单在获得同一把写锁后才读配置，避免并发更新覆盖其他分区。
-        self._schema.validate(config, self._db.get())
+        db = self._db.get()
+        previous = self.current_version(db)
+        self._schema.validate(config, db, yaml.safe_load(previous['yaml']) if previous else None)
         pending = self.config_path.with_suffix('.pending')
         text = yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
         self._snapshot(self._db.get(), text)
@@ -156,10 +158,28 @@ class Store:
         self.config_error = None
         self.sensitive_fields[:] = config.get('sensitive_fields', [])
 
+    def check_ready(self) -> str:
+        """在队列写事务中检查生效配置，返回正常、回退或无效状态；存储异常透传。"""
+        # 探针不能在挂载丢失时创建空库；限时取写锁，为容器的三秒 HTTP 超时留出余量。
+        if not self.credentials.is_file() or not (self.home / 'data/gateway.sqlite3').is_file():
+            raise sqlite3.OperationalError('存储不可用')
+        with self.transaction(timeout=1) as db:
+            db.execute('SELECT 1 FROM auth.sessions LIMIT 1')
+            db.execute('SELECT 1 FROM deliveries LIMIT 1')
+            current = self.current_version(db)
+            if not current:
+                return 'invalid'
+            try:
+                # 手改不合法不等于网关不可用；上次有效版本仍须能在当前环境中通过校验。
+                self._schema.validate(parse_yaml(current['yaml']), db)
+            except ConfigError:
+                return 'invalid'
+            return 'fallback' if self.config_error else 'ok'
+
     @contextmanager
-    def transaction(self, *, write: bool = True) -> Iterator[sqlite3.Connection]:
-        """提供本次操作的独立连接；写操作先获锁，异常时回滚并透传。"""
-        with closing(sqlite3.connect(self.home / 'data/gateway.sqlite3')) as db, db:
+    def transaction(self, *, write: bool = True, timeout: float = 5) -> Iterator[sqlite3.Connection]:
+        """提供独立连接；write 预取写锁，timeout 指定等锁秒数（默认沿用 SQLite 驱动），异常回滚并透传。"""
+        with closing(sqlite3.connect(self.home / 'data/gateway.sqlite3', timeout=timeout)) as db, db:
             db.row_factory = sqlite3.Row
             # SQLite 默认回滚日志让跨库写入原子提交；不要单独对主库开启 WAL。
             db.execute('ATTACH DATABASE ? AS auth', (str(self.credentials),))

@@ -2,6 +2,7 @@
 
 import json
 import os
+import sqlite3
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, FastAPI, Request
@@ -10,8 +11,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, channels, config, deliveries, events, logs, notification_controls, people, resend, rules, sources, templates, worker
-from .adapter_sdk import SourceManifest, discover
+from . import (auth, channels, config, deliveries, events, external_channels, logs, notification_controls,
+               nwt_admin, overview, people, resend, retention, rules, sources, templates, trace, worker)
+from .adapter_sdk import ChannelManifest, SourceManifest, discover
 from .config_schema import ConfigError
 from .store import Store
 
@@ -29,6 +31,11 @@ def create_app() -> FastAPI:
     root = Path(os.getenv('GATEWAY_ADAPTERS', '/adapters'))
     app.state.source_adapters, app.state.source_errors = discover(
         root / 'sources', SourceManifest, 'parse', sources.BUILTINS)
+    app.state.channel_adapters, app.state.channel_errors = discover(
+        root / 'channels', ChannelManifest, 'send', {'webhook', 'nwt'})
+    for kind in app.state.channel_adapters:
+        store.register_instance('channels', kind, external_channels.Config.model_validate)
+    store.register_config_check(lambda value, db: external_channels.check(value, db, app.state.channel_adapters))
     for kind in app.state.source_adapters:
         store.register_instance('sources', kind, sources.ExternalConfig.model_validate)
     store.register_config('gateway_name', lambda value: _Settings(gateway_name=value))
@@ -38,11 +45,14 @@ def create_app() -> FastAPI:
     store.register_config('rules', rules.validate_config)
     store.register_config('retry_policy', deliveries.RetryPolicy.model_validate)
     store.register_config('sensitive_fields', logs.validate_config)
+    store.register_config('retention_days', retention.validate_config)
     store.register_instance('sources', 'gitea', sources.validate_config)
     store.register_instance('sources', 'webhook', sources.InboundConfig.model_validate)
     store.register_instance('channels', 'webhook', channels.validate_config)
+    store.register_instance('channels', 'nwt', nwt_admin.validate_config)
     store.register_config_check(lambda value, db: sources.check_secrets(value, db, app.state.source_adapters))
     store.register_config_check(channels.check_tokens)
+    store.register_config_check(nwt_admin.check_tokens)
     store.register_config_check(rules.check_bindings)
     store.register_config_check(people.check_accounts)
 
@@ -78,10 +88,23 @@ def create_app() -> FastAPI:
     def live():
         return {'alive': True}
 
+    @app.get('/health/ready')
+    def ready():
+        try:
+            config_state = store.check_ready()
+            storage = 'ok'
+        except (sqlite3.Error, OSError):
+            config_state, storage = 'unknown', 'error'
+        running = app.state.processor.is_alive()
+        ok = running and storage == 'ok' and config_state in ('ok', 'fallback')
+        return JSONResponse({'ready': ok, 'config': config_state, 'storage': storage,
+                             'processor': 'ok' if running else 'stopped'}, status_code=200 if ok else 503)
+
     admin = APIRouter(prefix='/api/admin', dependencies=[Depends(auth.require_admin)])
     hooks = APIRouter(prefix='/hooks', dependencies=[Depends(auth.require_initialized)])
     admin.include_router(auth.admin)
     admin.include_router(channels.admin)
+    admin.include_router(nwt_admin.admin)
     admin.include_router(config.admin)
     admin.include_router(sources.admin)
     admin.include_router(templates.admin)
@@ -91,15 +114,20 @@ def create_app() -> FastAPI:
         sources.initialize(db)
         events.initialize(db)
         notification_controls.initialize(db)
+        nwt_admin.initialize(db)
         deliveries.initialize(db, store)
         channels.initialize(db, store.read_config())
     admin.include_router(deliveries.admin)
     admin.include_router(notification_controls.admin)
     admin.include_router(resend.admin)
-    admin.include_router(events.admin)
+    admin.include_router(trace.admin)
     hooks.include_router(sources.hooks)
-    logs.install(app, [f'外置来源 {folder} · {error}' for folder, error in app.state.source_errors.items()])
+    logs.install(app, [f'外置来源 {folder} · {error}' for folder, error in app.state.source_errors.items()]
+                 + [f'外置渠道 {folder} · {error}' for folder, error in app.state.channel_errors.items()])
     admin.include_router(logs.admin)
+    admin.include_router(retention.admin)
+
+    admin.include_router(overview.admin)
 
     @admin.get('/settings')
     def settings():

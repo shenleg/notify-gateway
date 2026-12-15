@@ -2,6 +2,8 @@
 
 import json
 import os
+import sqlite3
+from contextlib import closing
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -55,7 +57,10 @@ def test_simulation_does_not_claim_event_or_save_rules(serve, tmp_path):
         client.put(_RULES, json=[draft[1]]).raise_for_status()
         receipt = _push(client, source, payload=payload | {'after': 'd' * 40}).raise_for_status().json()
         assert not receipt['duplicate']
-        assert _records(client)[0]['event_id'] == formal_id
+        # 列表不公开去重键；仍核对正式库按原业务标识登记，而不是用脱敏占位符去重。
+        assert _records(client)[0]['event_id'] == '***'
+        with closing(sqlite3.connect(tmp_path / 'data/gateway.sqlite3')) as db:
+            assert db.execute('SELECT event_id FROM events WHERE trace_id=?', (receipt['trace_id'],)).fetchone() == (formal_id,)
         assert _wait_task(client, receipt['trace_id'], 'success')['message'] == first['message']
         assert len(received) == 1
 

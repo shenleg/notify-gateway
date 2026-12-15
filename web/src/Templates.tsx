@@ -154,7 +154,7 @@ export function Templates() {
         </div>
         <details><summary>模板语法</summary>
           <code>{'{{ actor | upper }}\n{{ branch | default("未知分支") }}\n{{ data.head_commit.timestamp | date("%Y-%m-%d") }}\n{% if actor %}{{ actor }}{% else %}匿名{% endif %}\n{% for c in data.commits %}{{ c.message | trim }}{% endfor %}'}</code>
-          <p>可用 upper、lower、trim 调整文本。缺失字段请用 default 指定默认值。</p>
+          <p>用 upper、lower、trim 调整文本，<code>join("、")</code> 连接文本列表，default 提供默认值。</p>
         </details>
         {kinds.map(kind => <label key={kind}>{channels[kind]} 正文<textarea rows={2} readOnly={locked}
           placeholder="沿用通用正文" value={draft.overrides?.[kind] ?? ''} onChange={e => {

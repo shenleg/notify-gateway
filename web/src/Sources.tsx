@@ -118,7 +118,8 @@ export function Sources() {
                 save={(_, settings) => save(path, 'PATCH', { settings })} />
             </details>
           </> : <>
-            <p>在 Gitea 添加原生 Webhook，选择 POST、<code>application/json</code> 和 Push 事件，填写与此实例一致的密钥。</p>
+            <p>在 Gitea 添加原生 Webhook，选择 POST 和 <code>application/json</code>，填写与此实例一致的密钥。</p>
+            <p>按需订阅 Push、Pull Request、Issues 或 Issue 指派事件。</p>
             <details>
               <summary>更换密钥</summary>
               <form onSubmit={event => {

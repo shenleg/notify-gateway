@@ -1,0 +1,8 @@
+{
+  "id": "robot", "name": "消息机器人", "version": "1.0.0", "api_version": 1,
+  "settings": {
+    "address": {"label": "机器人地址"},
+    "token": {"label": "机器人密钥", "sensitive": true}
+  },
+  "example": {"text": "构建失败", "notification_id": "n-example", "delivery_id": "d-example"}
+}

@@ -1,18 +1,37 @@
-// 管理出站 Webhook 实例；编辑目标与测试目标分开，凭据只在提交时读取。
+// 管理内置及外置投递渠道实例；编辑目标与测试目标分开，凭据只在提交时读取。
 import { useEffect, useState } from 'react';
+import { AdapterFields, readAdapterSettings, type Manifest } from './AdapterForm';
 import { api } from './api';
+import { NwtChannels } from './NwtChannels';
 
 type Channel = {
-  id: string; type: 'webhook'; name: string; url: string; enabled: boolean; auth: 'none' | 'bearer';
+  id: string; type: string; name: string; enabled: boolean;
+  url?: string; auth?: 'none' | 'bearer'; settings?: Record<string, string>;
 };
 type TestRecord = {
   id: number; name: string; time: string; status: string; detail: string; http_status: number | null;
 };
 const empty: Channel = { id: '', type: 'webhook', name: '', url: '', enabled: false, auth: 'none' };
 
-/** 展示和修改渠道、向显式选定的端点发送测试消息；请求失败时在本页显示原因。 */
+/** 按类型呈现渠道管理界面；无参数，子页面处理请求错误。 */
 export function Channels() {
+  const [kind, setKind] = useState<'webhook' | 'nwt'>('webhook');
+  return <>
+    <div className="log-toolbar">
+      <div role="group" aria-label="渠道类型">
+        <button aria-pressed={kind === 'webhook'} onClick={() => setKind('webhook')}>出站 Webhook 与外置渠道</button>
+        <button aria-pressed={kind === 'nwt'} onClick={() => setKind('nwt')}>内网通</button>
+      </div>
+    </div>
+    {kind === 'nwt' ? <NwtChannels /> : <StandardChannels />}
+  </>;
+}
+
+function StandardChannels() {
   const [channels, setChannels] = useState<Channel[]>([]);
+  const [catalog, setCatalog] = useState<{ adapters: Manifest[]; errors: Record<string, string> }>(
+    { adapters: [], errors: {} },
+  );
   const [tests, setTests] = useState<TestRecord[]>([]);
   const [editing, setEditing] = useState<Channel>();
   const [target, setTarget] = useState('');
@@ -27,8 +46,9 @@ export function Channels() {
     finally { setBusy(false); }
   }
   async function load() {
-    setChannels(await api<Channel[]>('admin/channels'));
+    setChannels((await api<Channel[]>('admin/channels')).filter(item => item.type !== 'nwt'));
     setTests(await api<TestRecord[]>('admin/channels/tests'));
+    setCatalog(await api('admin/channels/adapters'));
   }
   useEffect(() => { void run(load); }, []);
 
@@ -38,26 +58,43 @@ export function Channels() {
     setEditing(channel);
   }
 
+  const manifest = catalog.adapters.find(item => item.id === editing?.type);
+  const available = (item: Channel) => item.type === 'webhook' || catalog.adapters.some(a => a.id === item.type);
+  const address = (item: Channel) => item.url ?? item.settings?.address;
+
   return <section className="channels">
     <div className="channel-row">
-      <h2>出站 Webhook</h2>
+      <h2>渠道实例</h2>
       {!editing && <button disabled={busy} onClick={() => edit(empty)}>新增 Webhook</button>}
     </div>
+    {!editing && catalog.adapters.map(adapter => <div className="channel-row" key={adapter.id}>
+      <div>{adapter.name} · {adapter.version}</div>
+      <button disabled={busy} onClick={() => edit({ id: '', name: '', type: adapter.id, enabled: false })}>
+        新增{adapter.name}
+      </button>
+    </div>)}
+    {Object.entries(catalog.errors).map(([folder, detail]) =>
+      <p key={folder} role="status">{folder} · {detail}</p>)}
     {error && <p role="alert">{error}</p>}
     {editing ? <form onSubmit={event => {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
       const { id, type, auth } = editing;
+      const common = { type, name: String(data.get('name')).trim(), enabled: data.has('enabled') };
       void run(async () => {
-        await api(id ? `admin/channels/${id}` : 'admin/channels', id ? 'PUT' : 'POST', {
-          type, auth, name: String(data.get('name')).trim(), url: String(data.get('url')).trim(),
-          enabled: data.has('enabled'), token: data.get('token') || undefined,
-        });
+        await api(id ? `admin/channels/${id}` : 'admin/channels', id ? 'PUT' : 'POST', manifest
+          ? { ...common, settings: readAdapterSettings(data, manifest) }
+          : { ...common, auth, url: String(data.get('url')).trim(), token: data.get('token') || undefined });
         edit();
         await load();
       });
     }}>
       <label>渠道名称<input name="name" defaultValue={editing.name} required maxLength={64} /></label>
+      {manifest ? <>
+        <AdapterFields manifest={manifest} initial={editing.settings}
+          secretHint="留空沿用原凭据，更换地址须重新填写" />
+        <details><summary>请求示例</summary><pre>{JSON.stringify(manifest.example, null, 2)}</pre></details>
+      </> : <>
       <label>接收地址<input type="url" name="url" defaultValue={editing.url} required
         placeholder="https://hooks.example/receive" maxLength={2048} /></label>
       <label>认证方式<select value={editing.auth} onChange={event => setEditing({
@@ -68,6 +105,7 @@ export function Channels() {
       {editing.auth === 'bearer' && <label>Bearer 令牌<input name="token" type="password"
         autoComplete="new-password" required={!editing.id}
         placeholder={editing.id ? '留空沿用原令牌，更换地址须重新填写' : ''} /></label>}
+      </>}
       <label className="channel-enable"><input type="checkbox" name="enabled"
         defaultChecked={editing.enabled} />启用渠道</label>
       <div className="channel-actions">
@@ -76,10 +114,10 @@ export function Channels() {
       </div>
     </form> : <>
       {channels.map(channel => <div key={channel.id} className="channel-row">
-        <div><strong>{channel.name}</strong> · {channel.enabled ? '已启用' : '已停用'}
-          <div>{channel.url} · {channel.auth === 'bearer' ? 'Bearer' : '无认证'}</div>
+        <div><strong>{channel.name}</strong> · {!available(channel) ? '适配器不可用' : channel.enabled ? '已启用' : '已停用'}
+          <div>{address(channel)}{channel.type === 'webhook' && ` · ${channel.auth === 'bearer' ? 'Bearer' : '无认证'}`}</div>
         </div>
-        <button className="plain" aria-label={`编辑${channel.name}`} disabled={busy}
+        <button className="plain" aria-label={`编辑${channel.name}`} disabled={busy || !available(channel)}
           onClick={() => edit(channel)}>编辑</button>
       </div>)}
       {channels.length > 0 && <form className="channel-test" onSubmit={event => {
@@ -94,8 +132,8 @@ export function Channels() {
         <label>测试目标<select value={target} disabled={busy} required
           onChange={event => setTarget(event.target.value)}>
           <option value="">请选择已启用的端点</option>
-          {channels.filter(item => item.enabled).map(item =>
-            <option key={item.id} value={item.id}>{item.name} · {item.url}</option>)}
+          {channels.filter(item => item.enabled && available(item)).map(item =>
+            <option key={item.id} value={item.id}>{item.name} · {address(item)}</option>)}
         </select></label>
         <button disabled={busy || !target}>发送测试消息</button>
       </form>}

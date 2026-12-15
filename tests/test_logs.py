@@ -228,3 +228,33 @@ def test_redaction_settings_in_browser(serve, tmp_path):
         page.get_by_role('button', name='操作日志').click()
         expect(page.get_by_text('修改日志脱敏字段')).to_be_visible()
         browser.close()
+
+
+def test_retention_settings_in_browser(serve, tmp_path):
+    """管理员可在日志页面调整默认留存天数，配置、表单和操作记录保持一致。"""
+    with serve() as client, sync_playwright() as pw:
+        _login(client, tmp_path)
+        browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
+        page = browser.new_page()
+        page.goto(str(client.base_url) + '/#logs')
+        page.get_by_label('管理员账号').fill(_ACCOUNT['username'])
+        page.get_by_label('密码', exact=True).fill(_ACCOUNT['password'])
+        page.get_by_role('button', name='登录', exact=True).click()
+        days = page.get_by_label('历史留存天数')
+        expect(days).to_have_value('30')
+        days.fill('7')
+        page.get_by_role('button', name='保存留存设置').click()
+        expect(page.get_by_role('status')).to_have_text('留存设置已保存')
+        path = tmp_path / 'config/gateway.yaml'
+        saved = yaml.safe_load(path.read_text())
+        assert saved['retention_days'] == 7
+        path.write_text(yaml.safe_dump(saved | {'retention_days': 0}))
+        assert 'retention_days' in client.get('/api/admin/config').json()['error']
+        page.reload()
+        expect(days).to_have_value('7')
+        path.write_text(yaml.safe_dump(saved | {'retention_days': 10}))
+        page.reload()
+        expect(days).to_have_value('10')
+        page.get_by_role('button', name='操作日志').click()
+        expect(page.get_by_text('修改历史留存期限')).to_be_visible()
+        browser.close()
