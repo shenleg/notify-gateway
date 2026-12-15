@@ -213,6 +213,7 @@ def _receive(source_id: str, request: Request, tasks: BackgroundTasks, body: byt
         else:
             event, sensitive = _external(request, db, source, body)
             sensitive_fields = [*sensitive_fields, *sensitive]
-        receipt = events.accept(db, source_id, event, sensitive_fields)
+        receipt = events.accept(db, source_id, event, sensitive_fields, source_type=source['type'], body=body)
+    request.state.trace_id = receipt['trace_id']
     tasks.add_task(worker.process_pending, store, request.app.state.wake)
     return receipt

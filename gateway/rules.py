@@ -42,15 +42,15 @@ def check_bindings(config: dict, db: sqlite3.Connection) -> None:
             raise ConfigError(f'push_rule：{exc}') from None
 
 
-def evaluate(event: dict, config: dict) -> tuple[str | None, str]:
-    """按 config 试算统一 event，返回命中渠道 ID 和原因；配置字段非法时抛出 ValidationError。"""
+def evaluate(event: dict, config: dict) -> tuple[str | None, str, str | None]:
+    """按 config 试算统一 event，返回命中渠道、原因和已求值的规则 ID；配置字段非法时抛出 ValidationError。"""
     rule = PushRule(**config.get('push_rule', {}))
     if not rule.enabled or event['type'] != 'gitea.push':
-        return None, '未匹配任何路由规则'
+        return None, '未匹配任何路由规则', None
     for field, label in [('source_id', '事件源'), ('repository', '仓库'), ('branch', '分支')]:
         if event[field] != getattr(rule, field):
-            return None, f'主分支推送：{label}不匹配'
-    return rule.channel_id, '命中主分支推送'
+            return None, f'主分支推送：{label}不匹配', 'push_rule'
+    return rule.channel_id, '命中主分支推送', 'push_rule'
 
 
 @admin.get('/push')

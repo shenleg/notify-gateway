@@ -1,17 +1,13 @@
-"""持久化统一事件信封和处理状态，向管理员提供事件处理记录。"""
+"""保存统一事件、脱敏原始报文和历史处理结果。"""
 
 import json
 import sqlite3
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from fastapi import APIRouter, Request
-
 from . import deliveries, rules, templates
 from .logs import redact
 from .store import Store
-
-admin = APIRouter()
 
 
 def initialize(db: sqlite3.Connection) -> None:
@@ -21,20 +17,34 @@ def initialize(db: sqlite3.Connection) -> None:
         received_at TEXT NOT NULL, envelope TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'pending', reason TEXT,
         duplicates INTEGER NOT NULL DEFAULT 0, UNIQUE(source_id, event_id))''')
+    # 旧事件没有报文和规则快照，不按当前配置伪造历史。
+    columns = {row['name'] for row in db.execute('PRAGMA table_info(events)')}
+    for column in ('source_type', 'raw_payload', 'processed_at', 'rule_id', 'outcome', 'duplicate_at'):
+        if column not in columns:
+            db.execute(f'ALTER TABLE events ADD COLUMN {column} TEXT')
     db.execute("CREATE INDEX IF NOT EXISTS pending_events ON events(status) WHERE status='pending'")
 
 
-def accept(db: sqlite3.Connection, source_id: str, event: dict, sensitive_fields: list[str]) -> dict:
-    """在 db 事务中登记 source_id 的事件，按 sensitive_fields 脱敏并返回回执；写入失败透传。"""
-    # 用原始业务身份去重，只把脱敏后的信封写入处理记录，避免不同事件因字段遮蔽而合并。
+def accept(db: sqlite3.Connection, source_id: str, event: dict, sensitive_fields: list[str],
+           *, source_type: str, body: bytes) -> dict:
+    """在 db 中登记来源和事件，脱敏可解析的原始 body，返回回执；存储失败透传。"""
     envelope = json.dumps(redact(event, sensitive_fields))
-    # 重投只增加计数，不替换初次收到的内容、追踪 ID 或处理状态。
-    row = db.execute('''INSERT INTO events(trace_id, source_id, event_id, received_at, envelope)
-                        VALUES (?, ?, ?, ?, ?)
-                        ON CONFLICT(source_id, event_id) DO UPDATE SET duplicates=duplicates+1
+    raw = None
+    try:
+        payload = json.loads(body)
+        # 不保存无法结构化脱敏的非 JSON 报文或任何入站请求头。
+        if isinstance(payload, (dict, list)):
+            raw = json.dumps(redact(payload, sensitive_fields))
+    except (ValueError, RecursionError):
+        pass
+    # 以原始业务身份去重；重投不替换首次收到的报文、追踪 ID 或处理状态。
+    row = db.execute('''INSERT INTO events(trace_id, source_id, event_id, received_at, envelope, source_type, raw_payload)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(source_id, event_id) DO UPDATE SET duplicates=duplicates+1,
+                            duplicate_at=excluded.received_at
                         RETURNING trace_id, duplicates''',
                      (uuid4().hex, source_id, event['event_id'], datetime.now(UTC).isoformat(),
-                      envelope)).fetchone()
+                      envelope, source_type, raw)).fetchone()
     return {'trace_id': row['trace_id'], 'duplicate': row['duplicates'] > 0}
 
 
@@ -42,29 +52,20 @@ def process_pending(store: Store) -> None:
     """在 store 中结算待处理事件；无返回值，事务失败透传且保留待处理状态。"""
     with store.transaction() as db:
         config = store.read_config()
-        rows = db.execute("SELECT * FROM events WHERE status='pending'").fetchall()
+        rows = db.execute("SELECT trace_id, source_id, envelope FROM events WHERE status='pending'").fetchall()
         for row in rows:
             event = json.loads(row['envelope']) | {'source_id': row['source_id']}
-            channel_id, reason = rules.evaluate(event, config)
+            channel_id, reason, rule_id = rules.evaluate(event, config)
+            processed_at = datetime.now(UTC).isoformat()
             status = 'matched' if channel_id else 'unmatched'
+            outcome = 'matched' if channel_id else 'filtered' if rule_id else 'unmatched'
             if channel_id:
                 channel = next((c for c in config['channels'] if c['id'] == channel_id), None)
                 if channel and channel['enabled']:
-                    # 事件结算与队列入库不可拆分，否则两者之间强停会漏发或重复建任务。
+                    # 事件结算与队列入库不可拆分，否则强停会漏发或重复建任务。
                     deliveries.enqueue(db, row['trace_id'], channel_id, channel['url'], templates.render(event))
                 else:
                     reason += '，渠道不存在或未启用'
-            db.execute('UPDATE events SET status=?, reason=? WHERE trace_id=?',
-                       (status, reason, row['trace_id']))
-
-
-@admin.get('/events')
-def _list(request: Request):
-    with request.app.state.store.transaction(write=False) as db:
-        # 与操作记录首屏一致，只加载最近 100 条。
-        rows = db.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 100')
-        records = []
-        for row in rows:
-            record = dict(row)
-            records.append(json.loads(record.pop('envelope')) | record)
-        return records
+                    outcome = 'channel_unavailable'
+            db.execute('''UPDATE events SET status=?, reason=?, processed_at=?, rule_id=?, outcome=?
+                          WHERE trace_id=?''', (status, reason, processed_at, rule_id, outcome, row['trace_id']))

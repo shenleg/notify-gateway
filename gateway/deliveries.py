@@ -9,6 +9,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from .delivery_result import SendResult
+from .trace import query_records
 from .store import Store
 
 admin = APIRouter()
@@ -123,17 +124,5 @@ def finish(db: sqlite3.Connection, delivery_id: str, result: SendResult, store: 
 
 @admin.get('/deliveries')
 def _list(request: Request, trace_id: str | None = None):
-    with request.app.state.store.transaction(write=False) as db:
-        query = '''SELECT n.trace_id, n.target, d.* FROM deliveries d
-                   JOIN notifications n ON n.notification_id=d.notification_id'''
-        # 最近记录与事件首屏同为 100 条，按追踪 ID 查看时不能截断这次事件的任务。
-        if trace_id is None:
-            rows = db.execute(query + ' ORDER BY d.rowid DESC LIMIT 100')
-        else:
-            rows = db.execute(query + ' WHERE n.trace_id=? ORDER BY d.rowid', (trace_id,))
-        records = []
-        for row in rows:
-            attempts = db.execute('SELECT * FROM attempts WHERE delivery_id=? ORDER BY id',
-                                  (row['delivery_id'],))
-            records.append(dict(row) | {'attempts': [dict(item) for item in attempts]})
-        return records
+    return query_records(request.app.state.store, 'deliveries', request.query_params,
+                         limit=None if trace_id is not None else 100)

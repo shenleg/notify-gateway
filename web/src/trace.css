@@ -1,0 +1,13 @@
+/* 记录筛选网格与可在窄屏阅读的时间线。 */
+.admin .record-filters { display: grid; margin-bottom: 24px; }
+.record-filter-fields { display: grid; gap: 12px 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
+.record-filter-fields select { min-width: 0; width: 100%; padding: 9px; min-height: 44px; font: inherit; border: 1px solid #bcc9d7; border-radius: 7px; }
+.record-actions { display: flex; gap: 16px; }
+.trace-timeline { padding: 16px; margin-top: 12px; overflow-wrap: anywhere; }
+.trace-timeline h2 { margin: 0; }
+.trace-timeline ol { padding-inline-start: 22px; }
+.trace-timeline li { margin-block: 12px; padding-inline-start: 4px; }
+.trace-timeline time { color: #52647a; font-size: 13px; }
+.trace-timeline pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.trace-timeline details { margin-top: 12px; }
+.record-address { overflow-wrap: anywhere; }

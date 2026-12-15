@@ -1,11 +1,13 @@
 // 从事件处理记录按追踪 ID 展开通知、投递任务和实际尝试。
 import { useEffect, useState } from 'react';
 import { api } from './api';
+import { eventOutcome, RecordFilters } from './RecordFilters';
+import { TraceTimeline } from './TraceTimeline';
 
 type RecordEntry = {
   source_id: string; event_id: string; trace_id: string; type: string;
   received_at: string; actor: string | null; repository?: string; branch?: string | null;
-  status: string; reason: string | null; duplicates: number;
+  status: string; outcome?: string; reason: string | null; duplicates: number;
   data: { ref?: string; before?: string; after?: string; head_commit?: { timestamp?: string } };
 };
 
@@ -62,31 +64,37 @@ export function Events() {
   const [names, setNames] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  async function refresh() {
+  const [criteria, setCriteria] = useState({ query: '' });
+  const [selected, setSelected] = useState('');
+  async function refresh(query = criteria.query) {
     setError('');
     setBusy(true);
     try {
       const sources = await api<{ id: string; name: string }[]>('admin/sources');
       setNames(Object.fromEntries(sources.map(source => [source.id, source.name])));
-      setEntries(await api<RecordEntry[]>('admin/events'));
+      setEntries(await api<RecordEntry[]>('admin/events?' + query));
     } catch (err) { setError((err as Error).message); }
     finally { setBusy(false); }
   }
-  useEffect(() => { void refresh(); }, []);
+  useEffect(() => { void refresh(criteria.query); }, [criteria]);
   return <section className="events">
+    <RecordFilters onApply={query => { setSelected(''); setCriteria({ query }); }} />
     <div className="source-heading">
       <h2>最近接收</h2>
-      <button className="plain" onClick={refresh} disabled={busy}>刷新事件</button>
+      <button className="plain" onClick={() => void refresh()} disabled={busy}>刷新事件</button>
     </div>
     {error && <p role="alert">{error}</p>}
     {!error && !busy && !entries.length && <p>暂无事件</p>}
-    {entries.map(entry => <article key={entry.trace_id}>
+    {!busy && !error && entries.map(entry => <article key={entry.trace_id}>
       <div className="source-heading">
         <h3>{entry.repository || entry.type}</h3>
-        <span>{entry.status === 'matched' ? '已匹配' : entry.status === 'unmatched' ? '未匹配' : '待处理'}</span>
+        <span>{eventOutcome[entry.outcome ?? entry.status] ?? entry.status}</span>
       </div>
       <div>{names[entry.source_id] || entry.source_id} · {entry.actor || '未知操作人'}{entry.repository && ` · ${entry.branch || entry.data.ref}`}</div>
       <p>接收于 {new Date(entry.received_at).toLocaleString('zh-CN')} · 重复上报 {entry.duplicates} 次</p>
+      <button className="plain" onClick={() => setSelected(entry.trace_id)}>查看时间线</button>
+      {selected === entry.trace_id && <TraceTimeline path={`admin/events/${encodeURIComponent(selected)}/timeline`}
+        onClose={() => setSelected('')} />}
       <details onToggle={event => {
         const open = event.currentTarget.open;
         setExpanded(previous => ({ ...previous, [entry.trace_id]: open }));
