@@ -5,9 +5,12 @@ import { api } from './api';
 type Instance = { id: string; name: string; type: string; enabled: boolean; url?: string };
 type Template = { id: string; name: string };
 type PushRule = { template_id?: string; enabled: boolean; source_id: string; repository: string; branch: string; channel_id: string };
+type Person = { id: string; name: string };
+type Target = { kind: 'fixed_person'; person_id: string }
+  | { kind: 'dynamic_person'; field: string; include_actor?: boolean };
 type Route = {
   id: string; enabled: boolean; source_id: string; event_type: string;
-  conditions: unknown; channel_ids: string[]; template_id: string; stop: boolean;
+  conditions: unknown; channel_ids: string[]; template_id: string; stop: boolean; targets?: Target[];
 };
 type Draft = Omit<Route, 'conditions'> & { key: number; conditions: string };
 const routePath = 'admin/rules';
@@ -15,8 +18,8 @@ const emptyRoute: Route = {
   id: '', enabled: false, source_id: '', event_type: '', conditions: [], channel_ids: [], template_id: '', stop: false,
 };
 
-function OrderedRules({ sources, channels, templates, initial }: {
-  sources: Instance[]; channels: Instance[]; templates: Template[]; initial: Route[];
+function OrderedRules({ sources, channels, templates, people, initial }: {
+  sources: Instance[]; channels: Instance[]; templates: Template[]; people: Person[]; initial: Route[];
 }) {
   const sequence = useRef(initial.length);
   const [routes, setRoutes] = useState<Draft[]>(() => initial.map((route, key) => ({
@@ -89,6 +92,39 @@ function OrderedRules({ sources, channels, templates, initial }: {
             </label>)}
             {!channels.length && <p>请先配置投递渠道。</p>}
           </fieldset>
+          {((route.targets?.length ?? 0) > 0 || channels.some(c => c.type === 'smtp' && route.channel_ids.includes(c.id))) &&
+            <fieldset className="route-channels">
+              <legend>个人目标</legend>
+              {(route.targets ?? []).map((target, i) => {
+                const update = (value: Target) => change({ targets: route.targets?.map((item, j) => i === j ? value : item) });
+                return <div key={i} className="route-fields">
+                  {target.kind === 'fixed_person' ? <label>固定人员<select required value={target.person_id}
+                    onChange={e => update({ ...target, person_id: e.target.value })}>
+                    <option value="">请选择人员</option>
+                    {people.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
+                    {target.person_id && !people.some(person => person.id === target.person_id) &&
+                      <option value={target.person_id}>已缺失的人员</option>}
+                  </select></label> : <>
+                    <label>动态账号字段<input required value={target.field} placeholder="data.reviewers"
+                      onChange={e => update({ ...target, field: e.target.value })} /></label>
+                    <label className="rule-enable"><input type="checkbox" checked={target.include_actor ?? false}
+                      onChange={e => update({ ...target, include_actor: e.target.checked })} />包含操作人</label>
+                  </>}
+                  <button type="button" className="plain" onClick={() => {
+                    const remaining = route.targets?.filter((_, j) => j !== i);
+                    change({ targets: remaining?.length ? remaining : undefined });
+                  }}>移除目标</button>
+                </div>;
+              })}
+              <div className="route-controls">
+                <button type="button" className="plain" onClick={() => change({
+                  targets: [...route.targets ?? [], { kind: 'fixed_person', person_id: '' }],
+                })}>添加固定人员</button>
+                <button type="button" className="plain" onClick={() => change({
+                  targets: [...route.targets ?? [], { kind: 'dynamic_person', field: '', include_actor: false }],
+                })}>添加动态人员</button>
+              </div>
+            </fieldset>}
           <div className="route-controls">
             <label className="rule-enable"><input type="checkbox" checked={route.enabled}
               onChange={e => change({ enabled: e.target.checked })} />启用此规则</label>
@@ -119,6 +155,7 @@ export function Rules() {
   const [sources, setSources] = useState<Instance[]>([]);
   const [channels, setChannels] = useState<Instance[]>([]);
   const [routes, setRoutes] = useState<Route[]>();
+  const [people, setPeople] = useState<Person[]>([]);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [rule, setRule] = useState<PushRule>();
   const [busy, setBusy] = useState(false);
@@ -126,10 +163,12 @@ export function Rules() {
   const [error, setError] = useState('');
   useEffect(() => {
     Promise.all([api<Instance[]>('admin/sources'), api<Instance[]>('admin/channels'), api<PushRule>('admin/rules/push'),
-      api<Route[]>(routePath), api<Template[]>('admin/templates')]).then(([sources, channels, rule, routes, templates]) => {
+      api<Route[]>(routePath), api<Template[]>('admin/templates'), api<Person[]>('admin/people')])
+      .then(([sources, channels, rule, routes, templates, people]) => {
       setSources(sources);
       setChannels(channels);
       setTemplates(templates);
+      setPeople(people);
       setRule(rule);
       setRoutes(routes);
     }).catch(err => setError(err.message));
@@ -172,6 +211,6 @@ export function Rules() {
     {saved && <p role="status" className="success">规则已保存</p>}
     {error && <p role="alert">{error}</p>}
   </section>
-  {routes && <OrderedRules sources={sources} channels={channels} templates={templates} initial={routes} />}
+  {routes && <OrderedRules sources={sources} channels={channels} templates={templates} people={people} initial={routes} />}
   </>;
 }

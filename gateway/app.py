@@ -40,6 +40,7 @@ def create_app() -> FastAPI:
     store.register_instance('sources', 'gitea', sources.validate_config)
     store.register_instance('sources', 'webhook', sources.InboundConfig.model_validate)
     store.register_instance('channels', 'webhook', channels.validate_config)
+    store.register_instance('channels', 'smtp', channels.validate_config)
     store.register_config_check(lambda value, db: sources.check_secrets(value, db, app.state.source_adapters))
     store.register_config_check(channels.check_tokens)
     store.register_config_check(rules.check_bindings)
@@ -89,8 +90,8 @@ def create_app() -> FastAPI:
     with store.transaction() as db:
         sources.initialize(db)
         events.initialize(db)
+        channels.initialize(db, store)
         deliveries.initialize(db, store)
-        channels.initialize(db, store.read_config())
     admin.include_router(deliveries.admin)
     admin.include_router(events.admin)
     hooks.include_router(sources.hooks)
