@@ -1,9 +1,10 @@
 // 管理内置及外置事件源实例；密钥只从当前表单提交，不保存在组件状态中。
 import { useEffect, useState } from 'react';
 import { api } from './api';
+import { InboundForm, type Mapping } from './InboundForm';
 import { AdapterForm, type Manifest } from './AdapterForm';
 
-type Source = { id: string; type: string; name: string; enabled: boolean; settings?: Record<string, string> };
+type Source = { id: string; type: string; name: string; enabled: boolean; settings?: Fields; mapping?: Mapping };
 type Fields = Record<string, string>;
 type SourceManifest = Manifest & { events: Fields; rule_fields: Fields; template_variables: Fields };
 type Catalog = { adapters: SourceManifest[]; errors: Fields };
@@ -78,12 +79,19 @@ export function Sources() {
         <button disabled={busy}>添加事件源</button>
       </form>
     </section>
+    <section className="sources" aria-label="通用入站 Webhook">
+      <h2>通用入站 Webhook</h2>
+      <details>
+        <summary>新建入站实例</summary>
+        <InboundForm busy={busy} save={values => save('admin/sources', 'POST', values)} />
+      </details>
+    </section>
     {error && <p role="alert">{error}</p>}
     {items.length > 0 && <section className="sources">
       <h2>已配置的事件源</h2>
       {items.map(source => {
         const adapter = catalog.adapters.find(entry => entry.id === source.type);
-        const missing = !adapter && source.type !== 'gitea';
+        const missing = !source.mapping && !adapter && source.type !== 'gitea';
         const path = `admin/sources/${source.id}`;
         return <article key={source.id} aria-label={source.name}>
           <div className="source-heading">
@@ -94,7 +102,15 @@ export function Sources() {
             })}>{source.enabled ? '停用' : '启用'}</button>
           </div>
           <code>{location.origin}/hooks/{source.id}</code>
-          {missing ? <p className="failed">{source.type} 未加载</p> : adapter ? <>
+          {source.mapping ? <>
+            <p>通用入站 Webhook · {Object.values(source.mapping.types).join('、')}</p>
+            <p>规则和模板字段：{Object.keys(source.mapping.fields).map(k => `data.${k}`).join('、')}</p>
+            <details>
+              <summary>编辑字段映射</summary>
+              <InboundForm busy={busy} initial={source.mapping} auth={source.settings?.auth}
+                save={values => save(path, 'PATCH', values)} />
+            </details>
+          </> : missing ? <p className="failed">{source.type} 未加载</p> : adapter ? <>
             <p>{adapter.name} · {adapter.version}</p>
             <details>
               <summary>编辑设置</summary>

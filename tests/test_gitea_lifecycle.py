@@ -76,36 +76,49 @@ def test_issue_assignees_are_current_snapshot(serve, tmp_path):
             assert 'assignee' not in record['data']['issue']
 
 
-_EXAMPLES = '/api/admin/rules/gitea'
+_RULES = '/api/admin/rules'
+_TEMPLATES = '/api/admin/templates'
+
+
+def _route(kind, source, channel, *, enabled=True):
+    """生成绑定来源和渠道的通用规则；enabled 决定是否参与匹配，不修改配置。"""
+    template = kind.replace('.', '-').replace('_', '-')
+    return {'id': template, 'enabled': enabled, 'source_id': source, 'event_type': kind,
+            'conditions': {'field': 'repository', 'op': 'eq', 'value': 'lab/game'},
+            'channel_ids': [channel], 'template_id': template, 'stop': False}
 
 
 def test_lifecycle_bindings(serve, tmp_path):
-    """七种示例分别启用，只有来源、仓库和接收端都绑定才可启用，YAML 与审计可核查。"""
+    """七种模板可预览，规则表单与 YAML 一致，配置变更有审计且凭据不外泄。"""
     with _receiver() as (url, received), serve() as client:
-        assert client.get(_EXAMPLES).status_code == 401
+        assert client.get(_RULES).status_code == 401
         _login(client, tmp_path)
-        examples = client.get(_EXAMPLES).raise_for_status().json()
+        templates = client.get(_TEMPLATES).raise_for_status().json()
+        examples = [entry for entry in templates if entry.get('event_type')]
         assert {entry['name'] for entry in examples} == {
             'PR 创建', 'PR 关闭', 'PR 重新打开', 'PR 合并', 'Issue 创建', 'Issue 关闭', 'Issue 指派'}
-        assert all(not entry['rule']['enabled'] and not entry['rule']['channel_id'] for entry in examples)
-        form = {'enabled': True, 'source_id': _create(client), 'repository': 'lab/game',
-                'channel_id': _channel(client, url, auth='bearer', token='example-channel')}
-        path = _EXAMPLES + '/gitea.issue.assigned'
-        for invalid in [{'repository': ' '}, {'source_id': 'missing'}, {'channel_id': 'missing'},
-                        {'url': url}, {'enabled': 'true'}]:
-            assert client.put(path, json=form | invalid).status_code == 422
-        assert client.put(_EXAMPLES + '/gitea.issue.deleted', json=form).status_code == 422
+        assert client.get(_RULES).raise_for_status().json() == []
+        source = _create(client)
+        channel = _channel(client, url, auth='bearer', token='example-channel')
+        form = _route('gitea.issue.assigned', source, channel)
+        for invalid in [{'conditions': {'field': 'repository', 'op': '???'}}, {'source_id': 'missing'},
+                        {'channel_ids': ['missing']}, {'url': url}, {'enabled': 'true'},
+                        {'event_type': 'gitea.issue.deleted'}]:
+            assert client.put(_RULES, json=[form | invalid]).status_code == 422
         for enabled in (True, False):
             form['enabled'] = enabled
-            assert client.put(path, json=form).raise_for_status().json() == form
+            assert client.put(_RULES, json=[form]).raise_for_status().json() == [form]
             config = (tmp_path / 'config/gateway.yaml').read_text()
-            saved = client.get(_EXAMPLES).raise_for_status().json()
-            assert {item['type']: item['rule'] for item in saved if item['rule']['channel_id']} == (
-                yaml.safe_load(config)['gitea_rules']) == {'gitea.issue.assigned': form}
+            assert client.get(_RULES).raise_for_status().json() == yaml.safe_load(config)['rules'] == [form]
         audit = client.get('/api/admin/audit').raise_for_status()
-        assert [row['action'] for row in audit.json()[:2]] == ['rule.disable', 'rule.enable']
+        assert [row['action'] for row in audit.json()[:2]] == ['rules.update', 'rules.update']
         for secret in (_SECRET, 'example-channel'):
             assert secret not in config + audit.text
+        for template in examples:
+            preview = client.post(_TEMPLATES + '/preview', json={
+                'sample': template['id'], 'draft': {'body': template['body']},
+            }).raise_for_status().json()
+            assert template['name'] in preview['messages']['webhook']['body']
         assert not received
 
 
@@ -114,7 +127,8 @@ def test_enabled_examples_send_only_the_matching_message(serve, tmp_path):
     with _receiver() as (url, received), serve() as client:
         _login(client, tmp_path)
         source = _create(client)
-        binding = {'enabled': True, 'source_id': source, 'repository': 'lab/game', 'channel_id': _channel(client, url)}
+        channel = _channel(client, url)
+        rules = []
         cases = [
             ('pull_request', 'opened', _PR, 'gitea.pull_request.opened', 'PR 创建'),
             ('pull_request', 'closed', _PR, 'gitea.pull_request.closed', 'PR 关闭'),
@@ -125,13 +139,18 @@ def test_enabled_examples_send_only_the_matching_message(serve, tmp_path):
             ('issue_assign', 'assigned', _ISSUE, 'gitea.issue.assigned', 'Issue 指派'),
         ]
         for kind, action, item, event_type, name in cases:
+            rules.append(_route(event_type, source, channel, enabled=False))
+            client.put(_RULES, json=rules).raise_for_status()
             _send(client, source, kind, action, item | {'id': 30}).raise_for_status()
             assert _records(client)[0]['status'] == 'unmatched'
-            client.put(f'{_EXAMPLES}/{event_type}', json=binding).raise_for_status()
+            rules[-1]['enabled'] = True
+            duplicate = rules[-1] | {'id': rules[-1]['id'] + '-alternate'}
+            client.put(_RULES, json=[*rules, duplicate]).raise_for_status()
             trace = _send(client, source, kind, action, item).raise_for_status().json()['trace_id']
             task = _wait_task(client, trace, 'success')
             record = _records(client)[0]
-            assert record['status'] == 'matched' and name in record['reason']
+            assert record['status'] == 'matched' and rules[-1]['id'] in record['reason']
+            assert '重复通知已合并' in record['reason']
             message = received[-1][2]['message']
             assert message == task['message'] and received[-1][2]['delivery_id'] == task['delivery_id']
             for text in (name, 'bob', 'lab/game', f"#{item['number']}", item['title'], item['html_url']):
@@ -167,25 +186,29 @@ def test_enable_assignment_in_browser(serve, tmp_path):
         page.get_by_role('link', name='通知规则').click(timeout=4000)
         choice = page.get_by_label('PR 与 Issue 示例')
         choice.select_option(label='Issue 指派', timeout=4000)
-        expect(page.get_by_label('启用示例')).not_to_be_checked()
-        expect(page.get_by_label('通知渠道')).to_have_value('')
-        page.get_by_label('来源实例').select_option(source)
-        page.get_by_label('绑定仓库').fill('lab/game')
-        page.get_by_label('通知渠道').select_option(channel)
-        page.get_by_label('启用示例').check()
-        page.get_by_role('button', name='保存示例').click()
-        expect(page.get_by_text('示例已保存')).to_be_visible()
+        card = page.get_by_role('group', name='第 1 条规则')
+        expect(card.get_by_label('启用此规则')).not_to_be_checked()
+        expect(card.get_by_label('规则来源')).to_have_value('')
+        card.get_by_label('规则来源').select_option(source)
+        card.get_by_label('组合条件（JSON）').fill('{"field":"repository","op":"eq","value":"lab/game"}')
+        channel_name = client.get('/api/admin/channels').raise_for_status().json()[0]['name']
+        checkbox = card.get_by_role('checkbox', name=channel_name)
+        expect(checkbox).not_to_be_checked()
+        checkbox.check()
+        card.get_by_label('启用此规则').check()
+        page.get_by_role('button', name='保存路由规则').click()
+        expect(page.get_by_text('路由规则已保存')).to_be_visible()
         page.reload()
-        choice.select_option(value='gitea.issue.assigned')
-        expect(page.get_by_label('启用示例')).to_be_checked()
-        expect(page.get_by_label('通知渠道')).to_have_value(channel)
+        expect(card.get_by_label('启用此规则')).to_be_checked()
+        expect(checkbox).to_be_checked()
+        assert client.get(_RULES).raise_for_status().json() == [_route('gitea.issue.assigned', source, channel)]
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         trace = _send(client, source, 'issue_assign', 'assigned', _ISSUE).raise_for_status().json()['trace_id']
         _wait_task(client, trace, 'success')
         assert _ISSUE['html_url'] in received[0][2]['message']
         page.get_by_role('link', name='事件记录').click()
         page.get_by_text('查看详情', exact=True).click()
-        expect(page.get_by_text('命中Issue 指派')).to_be_visible()
+        expect(page.get_by_role('list', name='规则处理结果').get_by_text('gitea-issue-assigned · 已匹配')).to_be_visible()
         expect(page.get_by_text('当前被指派人：dave、eve')).to_be_visible()
         expect(page.get_by_text('业务字段')).to_be_visible()
         assert 'undefined' not in page.content()

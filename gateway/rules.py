@@ -1,11 +1,11 @@
-"""管理主分支推送绑定，并按事件类型选择内置示例。"""
+"""管理有序路由规则和默认关闭的首登示例，为实际处理和模拟提供相同的求值结果。"""
 
 import sqlite3
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
-from . import gitea_examples
+from . import conditions, templates
 from .config_schema import ConfigError
 
 admin = APIRouter(prefix='/rules')
@@ -19,10 +19,12 @@ class PushRule(BaseModel, extra='forbid', str_strip_whitespace=True):
     repository: str = ''
     branch: str = 'main'
     channel_id: str = ''
+    template_id: str | None = None
 
 
 def validate_rule(rule: PushRule, config: dict) -> None:
     """核对 rule 对 config 的引用；通过时无返回值，缺少必要绑定时抛出 ValueError。"""
+    templates.resolve(config, rule.template_id)
     if not rule.enabled:
         return
     if not any(s['id'] == rule.source_id and s['type'] == 'gitea' for s in config['sources']):
@@ -33,8 +35,69 @@ def validate_rule(rule: PushRule, config: dict) -> None:
         raise ValueError('请选择出站 Webhook 实例')
 
 
+class Rule(BaseModel, extra='forbid'):
+    """由来源、事件类型、筛选条件和投递选项构造一条规则；非法字段抛出 ValidationError。"""
+
+    id: str = Field(pattern=r'^[\w.-]+$', max_length=128)
+    enabled: bool = Field(default=False, strict=True)
+    source_id: str = Field(pattern=r'\S')
+    event_type: str = Field(pattern=r'\S')
+    conditions: dict | list[dict] = Field(default_factory=list)
+    channel_ids: list[str] = Field(min_length=1)
+    template_id: str = ''
+    stop: bool = Field(default=False, strict=True)
+
+
+def validate_config(items: list) -> None:
+    """检查有序列表 items 的规则结构和标识；无返回值，错误抛出 ConfigError 或 ValidationError。"""
+    if not isinstance(items, list):
+        raise ConfigError('必须填写规则列表')
+    seen = {'push_rule'}  # 首登示例参与同一条处理记录，保留独立标识。
+    for i, item in enumerate(items):
+        rule = Rule.model_validate(item)
+        if rule.id in seen:
+            raise ConfigError(f'[{i}].id：规则标识重复或已保留')
+        seen.add(rule.id)
+        try:
+            conditions.validate(rule.conditions)
+        except ConfigError as exc:
+            raise ConfigError(f'[{i}].conditions：{exc}') from None
+
+
+@admin.get('')
+def _list(request: Request):
+    return [Rule.model_validate(item) for item in request.app.state.store.read_config().get('rules', [])]
+
+
+@admin.put('')
+def _replace(request: Request, items: list[Rule]):
+    store = request.app.state.store
+    with store.transaction() as db:
+        config = store.read_config()
+        config['rules'] = [rule.model_dump() for rule in items]
+        store.audit(db, request.state.actor, 'rules.update')
+        store.write_config(config)
+    return items
+
+
 def check_bindings(config: dict, db: sqlite3.Connection) -> None:
     """核对 config 内规则与实例的绑定，不读取事务 db；失败抛出带分区的 ConfigError。"""
+    sources = {s['id'] for s in config['sources']}
+    channels = {c['id'] for c in config['channels']}
+    for i, item in enumerate(config.get('rules', [])):
+        if item['source_id'] not in sources:
+            raise ConfigError(f'rules[{i}].source_id：事件源不存在')
+        if not channels.issuperset(item['channel_ids']):
+            raise ConfigError(f'rules[{i}].channel_ids：渠道不存在')
+        template_id = item.get('template_id')
+        path = f'rules[{i}].template_id'
+        try:
+            template = templates.resolve(config, template_id)
+        except templates.TemplateError as exc:
+            raise ConfigError(f'{path}：{exc}') from None
+        required_type = 'gitea.push' if template_id == 'gitea-push' else template.get('event_type')
+        if required_type and item['event_type'] != required_type:
+            raise ConfigError(f'{path}：模板不适用于此事件类型')
     if 'push_rule' in config:
         rule = PushRule.model_validate(config['push_rule'])
         try:
@@ -43,23 +106,78 @@ def check_bindings(config: dict, db: sqlite3.Connection) -> None:
             raise ConfigError(f'push_rule：{exc}') from None
 
 
-def evaluate(event: dict, config: dict) -> tuple[str | None, str]:
-    """按 config 试算统一 event，返回命中渠道 ID 和原因；配置字段非法时抛出 ValidationError。"""
-    if event['type'] in gitea_examples.EXAMPLES:
-        return gitea_examples.evaluate(event, config)
-    rule = PushRule(**config.get('push_rule', {}))
-    if not rule.enabled or event['type'] != 'gitea.push':
-        return None, '未匹配任何路由规则'
-    for field, label in [('source_id', '事件源'), ('repository', '仓库'), ('branch', '分支')]:
-        if event[field] != getattr(rule, field):
-            return None, f'主分支推送：{label}不匹配'
-    return rule.channel_id, '命中主分支推送'
+def _ordered(config):
+    # 保留首登表单和旧 YAML 的位置与语义，但任务必须参与全事件去重。
+    push = PushRule(**config.get('push_rule', {}))
+    if push.enabled:
+        yield Rule(id='push_rule', enabled=True, source_id=push.source_id, event_type='gitea.push',
+                   channel_ids=[push.channel_id], template_id=push.template_id or ''), push
+    for item in config.get('rules', []):
+        yield Rule.model_validate(item), None
+
+
+def _match(event, rule, push):
+    if event['source_id'] != rule.source_id:
+        return 'unmatched', '事件源不匹配'
+    if event['type'] != rule.event_type:
+        return 'unmatched', '事件类型不匹配'
+    if push:
+        if event.get('repository') != push.repository:
+            return 'unmatched', '仓库不匹配'
+        if event.get('branch') != push.branch:
+            return 'unmatched', '分支不匹配'
+    if not conditions.matches(event, rule.conditions):
+        return 'filtered', '条件不满足，已过滤'
+    return 'matched', '命中主分支推送' if push else '已匹配'
+
+
+def evaluate(event: dict, config: dict) -> dict:
+    """按配置 config 试算统一 event，返回状态、逐条原因和去重任务，不写入或发送；非法规则抛出 ValidationError。"""
+    channels = {item['id']: item for item in config['channels']}
+    results, tasks = [], []
+    seen = set()
+    status = 'unmatched'
+    for rule, push in _ordered(config):
+        if not rule.enabled:
+            continue
+        outcome, reason = _match(event, rule, push)
+        if outcome == 'filtered' and status == 'unmatched':
+            status = 'filtered'
+        if outcome == 'matched':
+            status = 'matched'
+            for channel_id in rule.channel_ids:
+                channel = channels.get(channel_id)
+                if not channel or not channel['enabled']:
+                    reason += f'，{channel_id} 渠道不存在或未启用'
+                    continue
+                address = channel['url']
+                try:
+                    message = templates.render_message(event, config, rule.template_id, channel['type'])
+                except templates.TemplateError as exc:
+                    # 缺字段只影响当前渠道，不能让整批待处理事件不断回滚。
+                    reason += f'，{channel_id} 模板渲染失败：{exc}'
+                    continue
+                # 以渠道真正发出的内容比较，不看模板标识或不适用的主题。
+                key = (channel_id, address, message)
+                if key in seen:
+                    reason += f'，{channel_id} 重复通知已合并'
+                    continue
+                seen.add(key)
+                tasks.append({'rule_id': rule.id, 'channel_id': channel_id, 'address': address,
+                              'message': message.body, 'subject': message.subject})
+            if rule.stop:
+                outcome, reason = 'stopped', reason + '，停止后续匹配'
+        results.append({'rule_id': rule.id, 'status': outcome, 'reason': reason})
+        if outcome == 'stopped':
+            break
+    summary = '；'.join(f"{r['rule_id']}：{r['reason']}" for r in results)
+    return {'status': status, 'reason': summary or '未匹配任何路由规则', 'results': results, 'tasks': tasks}
 
 
 @admin.get('/push')
 def _get(request: Request):
     config = request.app.state.store.read_config()
-    return PushRule(**config.get('push_rule', {}))
+    return PushRule(**config.get('push_rule', {})).model_dump(exclude_none=True)
 
 
 @admin.put('/push')
@@ -70,6 +188,6 @@ def _save(request: Request, rule: PushRule):
         previous = config.get('push_rule', {}).get('enabled', False)
         action = 'rule.enable' if rule.enabled else 'rule.disable'
         store.audit(db, request.state.actor, action if previous != rule.enabled else 'rule.update')
-        config['push_rule'] = rule.model_dump()
+        config['push_rule'] = rule.model_dump(exclude_none=True)
         store.write_config(config)
-    return rule
+    return config['push_rule']
