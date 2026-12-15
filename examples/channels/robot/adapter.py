@@ -1,4 +1,4 @@
-"""虚构的内网机器人协议：固定端点和独立认证头，不跟随重定向。"""
+"""虚构的内网机器人协议：固定端点、独立认证头和显式的业务拒绝响应。"""
 
 import json
 from contextlib import closing
@@ -32,10 +32,13 @@ def send(request: ChannelRequest) -> SendResult:
                            {'Content-Type': 'application/json', 'X-Robot-Key': token})
             with client.getresponse() as response:
                 code = response.status
+                rejected = response.getheader('X-Robot-Result') == 'rejected'
         except (OSError, HTTPException):
             # 已发送的请求可能已被处理，不能直接报告失败。
             return SendResult('unknown', '机器人未确认接收')
     if 200 <= code < 300:
+        if rejected:
+            return SendResult('permanent', '机器人拒绝消息', code)
         return SendResult('success', '机器人已接收', code)
     if code >= 500 or code == 429:  # 服务端故障或限流允许核心稍后重试。
         return SendResult('temporary', '机器人暂不可用', code)

@@ -1,0 +1,93 @@
+{
+  "settings": {
+    "site": "qa"
+  },
+  "credentials": {
+    "signing": "fixture-only-build-key"
+  },
+  "cases": [
+    {
+      "name": "正常事件",
+      "body": "{\"request_id\":\"req-1\",\"change_id\":\"change-42\",\"action\":\"failed\",\"occurred_at\":\"2026-12-14T09:30:00+08:00\",\"operator\":\"alice\",\"build\":{\"id\":\"build-7\",\"name\":\"client\",\"owner\":\"bob\"}}",
+      "headers": {
+        "X-Build-Signature": "7c73d3d3ab89c0f0cc69efe31652e294c244e9333c099e1652c4470e07563bfe"
+      },
+      "expect": "event",
+      "event": {
+        "event_id": "change-42",
+        "type": "build.failed",
+        "actor": "alice",
+        "occurred_at": "2026-12-14T09:30:00+08:00",
+        "data": {
+          "site": "qa",
+          "build": {
+            "id": "build-7",
+            "name": "client",
+            "owner": "bob"
+          }
+        }
+      }
+    },
+    {
+      "name": "错误签名",
+      "body": "{\"request_id\":\"req-1\",\"change_id\":\"change-42\",\"action\":\"failed\",\"occurred_at\":\"2026-12-14T09:30:00+08:00\",\"operator\":\"alice\",\"build\":{\"id\":\"build-7\",\"name\":\"client\",\"owner\":\"bob\"}}",
+      "headers": {
+        "X-Build-Signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "expect": "signature"
+    },
+    {
+      "name": "缺少负责人",
+      "body": "{\"request_id\":\"req-1\",\"change_id\":\"change-42\",\"action\":\"failed\",\"occurred_at\":\"2026-12-14T09:30:00+08:00\",\"operator\":\"alice\",\"build\":{\"id\":\"build-7\",\"name\":\"client\"}}",
+      "headers": {
+        "X-Build-Signature": "d688c817fcce20846fdcad236e5e0fdc252e812bba7d44fe37e6197f9fd70154"
+      },
+      "expect": "field",
+      "field": "build.owner"
+    },
+    {
+      "name": "同一事件重投",
+      "body": "{\"request_id\":\"req-2\",\"change_id\":\"change-42\",\"action\":\"failed\",\"occurred_at\":\"2026-12-14T09:30:00+08:00\",\"operator\":\"alice\",\"build\":{\"id\":\"build-7\",\"name\":\"client\",\"owner\":\"bob\"}}",
+      "headers": {
+        "X-Build-Signature": "1e06331a0d0b523d8b2d52a24705d215b7d462f6fa9de2053222ee0b4c38c602"
+      },
+      "expect": "event",
+      "event": {
+        "event_id": "change-42",
+        "type": "build.failed",
+        "actor": "alice",
+        "occurred_at": "2026-12-14T09:30:00+08:00",
+        "data": {
+          "site": "qa",
+          "build": {
+            "id": "build-7",
+            "name": "client",
+            "owner": "bob"
+          }
+        }
+      }
+    },
+    {
+      "name": "独立事件",
+      "body": "{\"request_id\":\"req-3\",\"change_id\":\"change-43\",\"action\":\"failed\",\"occurred_at\":\"2026-12-14T09:30:00+08:00\",\"operator\":\"alice\",\"build\":{\"id\":\"build-7\",\"name\":\"client\",\"owner\":\"bob\"}}",
+      "headers": {
+        "X-Build-Signature": "cfe4276077942fcb16b27e4efb3df9b2e6afb3adc5f712c4c4e93bfba6d16a64"
+      },
+      "expect": "event",
+      "event": {
+        "event_id": "change-43",
+        "type": "build.failed",
+        "actor": "alice",
+        "occurred_at": "2026-12-14T09:30:00+08:00",
+        "data": {
+          "site": "qa",
+          "build": {
+            "id": "build-7",
+            "name": "client",
+            "owner": "bob"
+          }
+        }
+      }
+    }
+  ]
+}
