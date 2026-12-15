@@ -175,7 +175,11 @@ def prune_history(home: Path, cutoff: str, business_counts: tuple[int, ...]) -> 
 
 def report_retention_error(home: Path) -> None:
     """向 home 的运行日志写入不含原始异常的固定诊断；无返回值，存储不可用时改写标准错误。"""
-    message = '历史清理未完成，将重试；请检查存储状态'
+    report_worker_error(home, '历史清理未完成，将重试；请检查存储状态')
+
+
+def report_worker_error(home: Path, message: str) -> None:
+    """向 home 写入由后台处理器提供的固定脱敏诊断 message；无返回值，写入失败时改用标准错误。"""
     try:
         with closing(_connect(home)) as db, db:
             db.execute('INSERT INTO system(time, level, message) VALUES (?, ?, ?)',

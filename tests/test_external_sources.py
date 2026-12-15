@@ -107,6 +107,28 @@ _KEY = 'fictional-external-source-only'
 _NEW = {'type': 'build', 'name': '研发构建', 'settings': {'site': 'qa', 'signing': _KEY}}
 
 
+def test_configured_source_failure_is_local(serve, tmp_path, install):
+    """原实例失载仅阻塞其接入，保留原配置，拒绝复制为未经校验的新实例。"""
+    adapter = install()
+    with serve() as client:
+        _login(client, tmp_path)
+        builtin = _create(client)
+        source = client.post(_SOURCES, json=_NEW | {'enabled': True}).raise_for_status().json()['id']
+    (adapter / 'adapter.py').write_text("raise RuntimeError('private-fault')")
+    with serve() as client:
+        client.post('/api/login', json=_ACCOUNT).raise_for_status()
+        assert client.get('/health/ready').raise_for_status().json()['config'] == 'ok'
+        assert _report(client, source).status_code == 503
+        _push(client, builtin).raise_for_status()
+        _create(client, name='其他来源')
+        config = client.get('/api/admin/config').raise_for_status().json()
+        values = yaml.safe_load(config['yaml'])
+        [saved] = [item for item in values['sources'] if item['id'] == source]
+        values['sources'].append(saved | {'id': 'unverified-copy'})
+        assert client.put('/api/admin/config', json={'version': config['version'],
+                          'yaml': yaml.safe_dump(values)}).status_code == 422
+
+
 def test_external_settings(serve, tmp_path, install):
     """按声明校验字段，默认关闭；普通设置与 YAML 一致，凭据可独立轮换且不回显。"""
     install()

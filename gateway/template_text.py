@@ -4,6 +4,8 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from .field_paths import NAME as _NAME, TEMPLATE_PATH as _PATH, lookup_path
+
 
 class TemplateError(ValueError):
     """可展示的模板诊断；传入字段位置与固定原因，不携带事件值。"""
@@ -14,8 +16,6 @@ _MAX_DEPTH = 16
 _MAX_STEPS = 10000
 _MAX_LENGTH = 65536
 _MAX_WORK = 1000000
-_NAME = r'[a-zA-Z][a-zA-Z0-9_]*'
-_PATH = rf'{_NAME}(?:\.(?:{_NAME}|[0-9]{{1,6}}))*'
 _FILTER = re.compile(r'''\s*\|\s*(?:(upper|lower|trim)|(default|date|join)\((["'])(.*?)\3\))''')
 
 
@@ -98,15 +98,7 @@ def parse(text: str, label: str) -> list:
 
 
 def _value(node, scope, charge):
-    value = scope
-    for name in node.text.split('.'):
-        if isinstance(value, dict):
-            value = value.get(name)
-        elif isinstance(value, list) and name.isdecimal() and int(name) < len(value):
-            value = value[int(name)]
-        else:
-            value = None
-            break
+    value = lookup_path(scope, node.text, default=None)
     for op, arg in node.filters:
         charge(node, len(value) if isinstance(value, str) else 1)
         if op == 'default':

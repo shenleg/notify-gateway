@@ -190,6 +190,38 @@ def test_replay_webhook_body_is_confirmed_and_frozen(serve, tmp_path):
         assert _records(client) == [original]
 
 
+def test_history_outputs_use_current_sensitive_fields(serve, tmp_path):
+    """更新敏感字段后，历史模板和重放使用脱敏正文，但原任务仍保留快照。"""
+    with _receiver() as (url, received), serve() as client:
+        _login(client, tmp_path)
+        binding = _bind(client, url)
+        draft = {'body': '分支 {{ branch }}，内容 {{ data.head_commit.message }}'}
+        template = client.post('/api/admin/templates', json=draft | {'name': '检查'}).raise_for_status().json()
+        client.put(_RULES, json=[_rule(binding) | {'template_id': template['id']}]).raise_for_status()
+        marker = 'new-sensitive-fixture'
+        payload = _MAIN | {'head_commit': _MAIN['head_commit'] | {'message': marker}}
+        trace = _push(client, binding['source_id'], payload=payload).raise_for_status().json()['trace_id']
+        original = _wait_task(client, trace, 'success')
+        assert original['message'] == f'分支 main，内容 {marker}'
+        route = f'/api/admin/events/{trace}/replay'
+        stale = client.post(route + '/preview').raise_for_status().json()['preview_token']
+        client.put('/api/admin/logs/settings', json={'sensitive_fields': ['message']}).raise_for_status()
+        template_result = client.post('/api/admin/templates/preview', json={'draft': draft, 'trace_id': trace}).raise_for_status()
+        assert template_result.json()['messages']['webhook']['body'] == '分支 main，内容 ***'
+        assert marker not in template_result.text
+        assert client.post(route + '/confirm', json={'preview_token': stale}).status_code == 409
+        preview = client.post(route + '/preview').raise_for_status()
+        assert marker not in preview.text and not preview.json()['tasks'][0]['potential_duplicate']
+        client.post(route + '/confirm', json={'preview_token': preview.json()['preview_token']}).raise_for_status()
+        deadline = time.monotonic() + 5
+        while len(received) < 2 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert [body['message'] for _, _, body in received] == [original['message'], '分支 main，内容 ***']
+        client.put('/api/admin/logs/settings', json={'sensitive_fields': []}).raise_for_status()
+        tasks = client.get(_DELIVERIES, params={'trace_id': trace}).raise_for_status().json()
+        assert tasks[0] == original
+
+
 def test_replay_history_expires_only_with_finished_event(serve, tmp_path):
     """已完结的过期事件连同重放记录清理；同龄暂停任务及期限内重放均保留。"""
     with _receiver() as (url, received), serve() as client:

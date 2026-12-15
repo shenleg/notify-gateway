@@ -175,8 +175,9 @@ class Store:
             if not current:
                 return 'invalid'
             try:
-                # 手改不合法不等于网关不可用；上次有效版本仍须能在当前环境中通过校验。
-                self._schema.validate(parse_yaml(current['yaml']), db)
+                # 上次有效版本仍须通过校验；原样保留的失载实例不影响其他实例就绪。
+                config = parse_yaml(current['yaml'])
+                self._schema.validate(config, db, previous=config)
             except ConfigError:
                 return 'invalid'
             return 'fallback' if self.config_error else 'ok'

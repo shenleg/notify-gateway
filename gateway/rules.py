@@ -148,6 +148,8 @@ def evaluate(event: dict, config: dict, *, is_closed=None) -> dict:
     instances = {item['id']: item for item in config['channels']}
     results, tasks = [], []
     seen = set()
+    fields = config.get('sensitive_fields', [])
+    template_event = redact(event, fields)
     status = 'unmatched'
     for rule, push in _ordered(config):
         if not rule.enabled:
@@ -203,10 +205,12 @@ def evaluate(event: dict, config: dict, *, is_closed=None) -> dict:
                 for address, person, target_kind, target_id in recipients:
                     if not address:
                         continue
-                    scope = event
+                    scope = template_event
                     if person:
                         # 模板只需要展示名和稳定人员标识，不向模板暴露联系方式。
-                        scope = event | {'recipient': {'name': person['name'], 'person_id': person['person_id']}}
+                        scope = template_event | {'recipient': redact({
+                            'name': person['name'], 'person_id': person['person_id'],
+                        }, fields)}
                     try:
                         message = templates.render_message(scope, config, rule.template_id, channel['type'])
                     except templates.TemplateError as exc:
@@ -275,10 +279,10 @@ def _simulate(request: Request, form: _Simulation) -> tuple[dict, dict]:
             envelope = redact(form.event.model_dump(exclude={'source_id'}, exclude_unset=True), fields)
             event = envelope | {'source_id': source_id}
         else:
-            event = events.load_envelope(db, form.trace_id)
+            event = events.load_envelope(db, form.trace_id, config.get('sensitive_fields', []))
             if event is None:
                 raise HTTPException(404, '历史事件不存在')
-    return evaluate(event, config), event
+    return evaluate(event, config), redact(event, config.get('sensitive_fields', []))
 
 
 @admin.post('/simulate')

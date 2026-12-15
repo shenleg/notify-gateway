@@ -16,6 +16,9 @@ from .adapter_sdk import (
 )
 
 
+from .field_paths import MISSING, lookup_path, valid_rule_path, valid_template_path
+
+
 class _Failure(ValueError):
     """承载只包含检查阶段、不包含样例值的失败信息。"""
 
@@ -34,18 +37,6 @@ def _settings(manifest, fixture):
     _require(split == (public, private) and not public.keys() & private.keys(),
              'settings / credentials：普通设置与凭据未按清单分开')
     return public | private
-
-
-def _field_exists(event: dict, path: str) -> bool:
-    value = event
-    for part in path.split('.'):
-        if isinstance(value, dict) and part in value:
-            value = value[part]
-        elif isinstance(value, list) and part.isascii() and part.isdecimal() and int(part) < len(value):
-            value = value[int(part)]
-        else:
-            return False
-    return True
 
 
 def _source(adapter, settings, cases):
@@ -88,9 +79,17 @@ def _source(adapter, settings, cases):
              'cases：缺少请求不同但事件相同的重投样例')
     events = [case['event'] for case in successful]
     _require(len({event['event_id'] for event in events}) > 1, 'cases：缺少标识不同的独立事件样例')
-    for path in manifest.rule_fields.keys() | manifest.template_variables.keys():
-        _require(any(_field_exists(event, path) for event in events),
-                 f'manifest.json: 声明的字段路径 {path} 不在任何成功样例中')
+    # 网关在接入时补齐可信的实例标识，适配器本身不应在 SourceEvent 中提供它。
+    scopes = [event | {'source_id': 'contract-source'} for event in events]
+    for section, fields, valid_path in (
+        ('rule_fields', manifest.rule_fields, valid_rule_path),
+        ('template_variables', manifest.template_variables, valid_template_path),
+    ):
+        for path in fields:
+            label = f'manifest.json: {section} 的字段路径 {path}'
+            _require(valid_path(path), f'{label} 不符合语法')
+            _require(any(lookup_path(event, path) is not MISSING for event in scopes),
+                     f'{label} 不在任何成功样例中')
 
 
 def _channel_attempt(adapter, settings, fixture, case):

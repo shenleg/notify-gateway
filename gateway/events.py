@@ -78,13 +78,17 @@ def _envelope(row):
     return json.loads(row['envelope']) | {'source_id': row['source_id']}
 
 
-def load_envelope(db: sqlite3.Connection, trace_id: str) -> dict | None:
-    """从调用方事务按 trace_id 取脱敏事件信封，不含原始去重键或旧处理结果。
+def load_envelope(db: sqlite3.Connection, trace_id: str, sensitive_fields: list[str]) -> dict | None:
+    """从调用方事务按 trace_id 读取事件，并按当前 sensitive_fields 再次脱敏。
 
     供模板预览、规则模拟和正式重放共用；记录不存在返回 None，存储异常透传。
     """
     row = db.execute('SELECT source_id, envelope FROM events WHERE trace_id=?', (trace_id,)).fetchone()
-    return _envelope(row) if row else None
+    if row is None:
+        return None
+    # 可信来源身份仍用于路由；展示层另按当前字段遮蔽。
+    event = _envelope(row)
+    return redact(event, sensitive_fields) | {'source_id': row['source_id']}
 
 
 def plan_deliveries(db: sqlite3.Connection, event: dict, config: dict, kind: str,
@@ -100,6 +104,7 @@ def plan_deliveries(db: sqlite3.Connection, event: dict, config: dict, kind: str
             event_type=kind, channel_id=channel_id, rule_id=rule_id)
 
     plan = rules.evaluate(event | {'type': kind}, config, is_closed=is_closed)
+    plan['body_event'] = redact(event, config.get('sensitive_fields', []))
     webhook_ids = {task['channel_id'] for task in plan['tasks'] if task['channel_type'] == 'webhook'}
     # 只锁定正文参数；连接参数和凭据仍由每次发送读取当前配置。
     plan['body_settings'] = {
@@ -111,7 +116,7 @@ def plan_deliveries(db: sqlite3.Connection, event: dict, config: dict, kind: str
 
 
 def enqueue_plan(db: sqlite3.Connection, trace_id: str, event: dict, kind: str, plan: dict) -> list[str]:
-    """在 db 写事务中为 trace_id 入队 plan，用脱敏 event 渲染正文、用可信 kind 匹配控制范围；返回投递标识，写入失败透传。"""
+    """在 db 写事务中为 trace_id 入队 plan，用计划中的脱敏事件渲染正文、用 event 的可信实例与 kind 匹配控制范围；返回投递标识，写入失败透传。"""
     notification_ids = {}
     delivery_ids = []
     for task in plan['tasks']:
@@ -126,35 +131,53 @@ def enqueue_plan(db: sqlite3.Connection, trace_id: str, event: dict, kind: str, 
             db, notification_ids[key], task['channel_id'], task['address'], task['message'],
             subject=task['subject'], channel_type=task['channel_type'],
             source_id=event['source_id'], event_type=kind, rule_id=task['rule_id'],
-            protocol=plan['body_settings'].get(task['channel_id']), event=event,
+            protocol=plan['body_settings'].get(task['channel_id']), event=plan['body_event'],
             target_kind=task.get('target_kind'), target_id=target_id,
         ))
     return delivery_ids
 
 
-def process_pending(store: Store) -> None:
-    """在 store 中结算待处理事件；无返回值，事务失败透传且保留待处理状态。"""
-    with store.transaction() as db:
-        config = store.read_config()
-        rows = db.execute("SELECT * FROM events WHERE status='pending'").fetchall()
-        for row in rows:
-            envelope = _envelope(row)
-            kind = row['control_event_type'] or envelope['type']
-            plan = plan_deliveries(db, envelope, config, kind, json.loads(row['closed_scopes']))
-            processed_at = datetime.now(UTC).isoformat()
-            outcome = plan['status']
-            if outcome == 'unmatched' and any(r['rule_id'] == 'push_rule' and kind == 'gitea.push'
-                                              for r in plan['results']):
-                outcome = 'filtered'
-            elif outcome == 'matched' and not plan['tasks']:
-                if any(r.get('render_failed') for r in plan['results']):
-                    outcome = 'failed'
-                elif any(r['status'] == 'closed' for r in plan['results']):
-                    outcome = 'closed'
-                else:
-                    outcome = 'channel_unavailable'
-            # 事件结算与整批任务入库不可拆分，否则两者之间强停会漏发或重复建任务。
-            enqueue_plan(db, row['trace_id'], envelope, kind, plan)
-            db.execute('''UPDATE events SET status=?, reason=?, rule_results=?, processed_at=?, outcome=?
-                          WHERE trace_id=?''', (plan['status'], plan['reason'],
-                       json.dumps(redact(plan['results'], store.sensitive_fields)), processed_at, outcome, row['trace_id']))
+def process_pending(store: Store, *, stopping) -> tuple[bool, bool]:
+    """扫描待结算事件，stopping 表示应中止本轮；返回是否有进展及结算失败，扫描错误透传。"""
+    with store.transaction(write=False) as db:
+        traces = [row['trace_id'] for row in db.execute("SELECT trace_id FROM events WHERE status='pending' ORDER BY rowid")]
+    progressed = failed = False
+    for trace_id in traces:
+        if stopping():
+            break
+        try:
+            # 一条事件与自己的整批任务要原子提交，不能因下一条事件失败而回滚。
+            with store.transaction() as db:
+                row = db.execute("SELECT * FROM events WHERE trace_id=? AND status='pending'", (trace_id,)).fetchone()
+                if row is None:
+                    continue
+                _process_event(db, store, row)
+        except Exception:
+            failed = True
+        else:
+            progressed = True
+    return progressed, failed
+
+
+def _process_event(db, store, row):
+    config = store.read_config()
+    envelope = _envelope(row)
+    kind = row['control_event_type'] or envelope['type']
+    plan = plan_deliveries(db, envelope, config, kind, json.loads(row['closed_scopes']))
+    processed_at = datetime.now(UTC).isoformat()
+    outcome = plan['status']
+    if outcome == 'unmatched' and any(r['rule_id'] == 'push_rule' and kind == 'gitea.push'
+                                      for r in plan['results']):
+        outcome = 'filtered'
+    elif outcome == 'matched' and not plan['tasks']:
+        if any(r.get('render_failed') for r in plan['results']):
+            outcome = 'failed'
+        elif any(r['status'] == 'closed' for r in plan['results']):
+            outcome = 'closed'
+        else:
+            outcome = 'channel_unavailable'
+    # 事件结算与整批任务入库不可拆分，否则两者之间强停会漏发或重复建任务。
+    enqueue_plan(db, row['trace_id'], envelope, kind, plan)
+    db.execute('''UPDATE events SET status=?, reason=?, rule_results=?, processed_at=?, outcome=?
+                  WHERE trace_id=?''', (plan['status'], plan['reason'],
+               json.dumps(redact(plan['results'], store.sensitive_fields)), processed_at, outcome, row['trace_id']))

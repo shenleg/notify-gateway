@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from . import events
+from .logs import redact
 from .store import Store
 
 admin = APIRouter(prefix='/events/{trace_id}/replay')
@@ -31,7 +32,8 @@ def initialize(db: sqlite3.Connection) -> None:
 
 
 def _plan(db, store, trace_id):
-    event = events.load_envelope(db, trace_id)
+    config = store.read_config()
+    event = events.load_envelope(db, trace_id, config.get('sensitive_fields', []))
     if event is None:
         raise HTTPException(404, '历史事件不存在')
     original = db.execute('SELECT status, control_event_type FROM events WHERE trace_id=?', (trace_id,)).fetchone()
@@ -39,7 +41,7 @@ def _plan(db, store, trace_id):
         raise HTTPException(409, '原事件尚未结算，不能重放')
     kind = original['control_event_type'] or event['type']
     # 显式重放只采用当前控制状态，不继承首次接收时的关闭决定。
-    plan = events.plan_deliveries(db, event, store.read_config(), kind)
+    plan = events.plan_deliveries(db, event, config, kind)
     snapshots = {tuple(row) for row in db.execute('''
         SELECT d.channel_id, d.address, d.message, d.subject, d.target_kind, d.target_id FROM deliveries d
         JOIN notifications n USING (notification_id) WHERE n.trace_id=?''', (trace_id,))}
@@ -48,11 +50,11 @@ def _plan(db, store, trace_id):
         task['potential_duplicate'] = tuple(task.get(key) for key in (
             'channel_id', 'address', 'message', 'subject', 'target_kind', 'target_id',
         )) in snapshots
-    return event, kind, plan
+    return event, kind, plan, config.get('sensitive_fields', [])
 
 
-def _token(trace_id, replay_id, plan):
-    snapshot = json.dumps([trace_id, replay_id, plan], sort_keys=True, ensure_ascii=False).encode()
+def _token(trace_id, replay_id, plan, fields):
+    snapshot = json.dumps([trace_id, replay_id, plan, fields], sort_keys=True, ensure_ascii=False).encode()
     return f'{replay_id}.{hmac.digest(_preview_key, snapshot, "sha256").hex()}'
 
 
@@ -60,9 +62,10 @@ def _token(trace_id, replay_id, plan):
 def _preview(request: Request, trace_id: str):
     store = request.app.state.store
     with store.transaction(write=False) as db:
-        _, _, plan = _plan(db, store, trace_id)
-    return {key: value for key, value in plan.items() if key != 'body_settings'} | {
-        'preview_token': _token(trace_id, uuid4().hex, plan),
+        _, _, plan, fields = _plan(db, store, trace_id)
+    public = {key: value for key, value in plan.items() if key not in ('body_settings', 'body_event')}
+    return redact(public, fields) | {
+        'preview_token': _token(trace_id, uuid4().hex, plan, fields),
     }
 
 
@@ -73,9 +76,9 @@ def _confirm(request: Request, trace_id: str, choice: _Confirmation):
     with store.transaction() as db:
         if db.execute('SELECT 1 FROM event_replays WHERE id=?', (replay_id,)).fetchone():
             raise HTTPException(409, '此预览已确认')
-        event, kind, plan = _plan(db, store, trace_id)
+        event, kind, plan, fields = _plan(db, store, trace_id)
         # 配置或潜在重复变化时，必须重新展示结果，不能确认管理员未看到的内容。
-        if not hmac.compare_digest(choice.preview_token, _token(trace_id, replay_id, plan)):
+        if not hmac.compare_digest(choice.preview_token, _token(trace_id, replay_id, plan, fields)):
             raise HTTPException(409, '重放预览已失效，请重新预览')
         if not plan['tasks']:
             raise HTTPException(422, '当前策略没有可创建的投递任务')
@@ -90,6 +93,8 @@ def _confirm(request: Request, trace_id: str, choice: _Confirmation):
 
 @admin.get('')
 def _history(request: Request, trace_id: str):
-    with request.app.state.store.transaction(write=False) as db:
+    store = request.app.state.store
+    with store.transaction(write=False) as db:
         rows = db.execute('SELECT * FROM event_replays WHERE trace_id=? ORDER BY rowid DESC', (trace_id,))
-        return [dict(row) | {'delivery_ids': json.loads(row['delivery_ids'])} for row in rows]
+        records = [dict(row) | {'delivery_ids': json.loads(row['delivery_ids'])} for row in rows]
+        return redact(records, store.read_config().get('sensitive_fields', []))

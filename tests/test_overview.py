@@ -134,10 +134,10 @@ def test_storage_outage_only_affects_readiness(serve, tmp_path):
         assert client.get(_READY).raise_for_status().json()['ready']
 
 
-def test_processor_stopped_after_lost_mount(serve, tmp_path):
-    """回写结果时丢失数据挂载令处理器退出；恢复挂载不能把已退出的处理器误报为就绪。"""
+def test_processor_recovers_after_lost_mount(serve, tmp_path):
+    """回写结果时丢失数据挂载，恢复后无需重启且不能重新发送已获确认的请求。"""
     release = Event()
-    with _receiver(release=release) as (url, _), serve() as client:
+    with _receiver(release=release) as (url, received), serve() as client:
         _login(client, tmp_path)
         form = _bind(client, url)
         client.put(_RULE, json=form).raise_for_status()
@@ -147,17 +147,22 @@ def test_processor_stopped_after_lost_mount(serve, tmp_path):
         offline = data.rename(tmp_path / 'offline')
         try:
             release.set()
-            deadline = time.monotonic() + 3  # 等待回写失败与发送线程退出，不依赖固定调度时序。
-            while client.get(_READY).json()['processor'] == 'ok':
-                assert time.monotonic() < deadline
-                time.sleep(0.03)
+            # 业务库失联时管理会话也无法认证；通过独立运行日志确认回写真正失败。
+            with closing(sqlite3.connect(tmp_path / 'logs/runtime.sqlite3')) as runtime:
+                deadline = time.monotonic() + 3
+                while not runtime.execute("SELECT 1 FROM system WHERE message LIKE '投递队列存储暂不可用%'").fetchone():
+                    assert time.monotonic() < deadline
+                    time.sleep(0.03)
+            result = client.get(_READY)
+            assert result.status_code == 503
+            assert result.json() == {'ready': False, 'storage': 'error', 'config': 'unknown', 'processor': 'ok'}
         finally:
             offline.rename(data)
         assert client.get('/health/live').is_success
-        result = client.get(_READY)
-        assert result.status_code == 503
-        assert result.json() == {'ready': False, 'storage': 'ok', 'config': 'ok', 'processor': 'stopped'}
-        assert client.get(_OVERVIEW).raise_for_status().json()['processor'] == 'stopped'
+        settled = _wait_task(client, trace, 'success')
+        assert len(settled['attempts']) == len(received) == 1
+        assert client.get(_READY).raise_for_status().json()['ready']
+        assert client.get(_OVERVIEW).raise_for_status().json()['processor'] == 'ok'
 
 
 def test_readiness_uses_effective_config(serve, tmp_path):

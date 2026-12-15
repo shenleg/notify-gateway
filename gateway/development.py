@@ -17,10 +17,14 @@ _ROOT = Path(__file__).resolve().parents[1]
 _FILES = {
     'README.md': 'docs/adapters/release/README.md',
     'AGENTS.md': 'docs/adapters/release/AGENTS.md',
+    'GLOSSARY.md': 'docs/adapters/release/GLOSSARY.md',
+    'docs/adapters/source-guide.md': 'docs/adapters/source-guide.md',
+    'docs/adapters/faq.md': 'docs/adapters/faq.md',
     'docs/adapters/contract.md': 'docs/adapters/contract.md',
     'requirements.txt': 'requirements.txt',
     'gateway/adapter_sdk.py': 'gateway/adapter_sdk.py',
     'gateway/adapter_contract.py': 'gateway/adapter_contract.py',
+    'gateway/field_paths.py': 'gateway/field_paths.py',
     'examples/sources/build/adapter.py': 'examples/sources/build/adapter.py',
     'examples/sources/build/manifest.json': 'examples/sources/build/manifest.json',
     'examples/sources/build/contract.json': 'examples/sources/build/contract.json',
@@ -59,7 +63,9 @@ def _release() -> tuple[dict, bytes]:
             _add(archive, name, content)
     package = buffer.getvalue()
     docs = [('离线开发与安装', 'README.md'), ('代码助手指引', 'AGENTS.md'),
-            ('契约测试', 'docs/adapters/contract.md'), ('镜像依赖', 'requirements.txt')]
+            ('来源开发指南', 'docs/adapters/source-guide.md'), ('领域术语', 'GLOSSARY.md'),
+            ('常见问题', 'docs/adapters/faq.md'), ('契约测试', 'docs/adapters/contract.md'),
+            ('镜像依赖', 'requirements.txt')]
     return manifest | {
         'filename': f'notify-gateway-sdk-{version}.zip',
         'sha256': hashlib.sha256(package).hexdigest(),

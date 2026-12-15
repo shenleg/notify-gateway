@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import channels, events, gitea_examples, template_text
 from .config_schema import ConfigError
+from .logs import redact
 from .template_text import TemplateError
 
 admin = APIRouter(prefix='/templates')
@@ -215,11 +216,13 @@ class _Preview(BaseModel, extra='forbid'):
 
 @admin.get('/history/{trace_id}')
 def _history(request: Request, trace_id: str):
-    with request.app.state.store.transaction(write=False) as db:
-        event = events.load_envelope(db, trace_id)
+    store = request.app.state.store
+    with store.transaction(write=False) as db:
+        fields = store.read_config().get('sensitive_fields', [])
+        event = events.load_envelope(db, trace_id, fields)
     if event is None:
         raise HTTPException(404, '历史事件不存在')
-    return event
+    return redact(event, fields)
 
 
 def _preview_messages(request, form):

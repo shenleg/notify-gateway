@@ -76,6 +76,10 @@ def test_admin_browses_and_downloads_matching_development_package(serve, tmp_pat
         expect(page.get_by_text('# 离线开发与安装', exact=False)).to_be_visible()
         page.get_by_role('button', name='契约测试').click()
         expect(page.get_by_text('--network none', exact=False)).to_be_visible()
+        for title, heading in [('来源开发指南', '# 开发来源适配器'), ('领域术语', '# 内网消息通知网关'),
+                               ('常见问题', '# 常见问题')]:
+            page.get_by_role('button', name=title, exact=True).click()
+            expect(page.get_by_text(heading, exact=False)).to_be_visible()
         with page.expect_download() as download:
             page.get_by_role('link', name='下载开发包').click()
         artifact = download.value
@@ -89,7 +93,8 @@ def test_admin_browses_and_downloads_matching_development_package(serve, tmp_pat
             expect(page.get_by_text(hashlib.sha256(content).hexdigest(), exact=True)).to_be_visible()
             assert set(archive.namelist()) == {
                 'release.json', 'README.md', 'AGENTS.md', 'docs/adapters/contract.md', 'requirements.txt',
-                'gateway/adapter_sdk.py', 'gateway/adapter_contract.py',
+                'gateway/adapter_sdk.py', 'gateway/adapter_contract.py', 'gateway/field_paths.py',
+                'docs/adapters/source-guide.md', 'GLOSSARY.md', 'docs/adapters/faq.md',
                 'examples/sources/build/adapter.py', 'examples/sources/build/manifest.json',
                 'examples/sources/build/contract.json', 'examples/sources/build/sample.json',
                 'examples/channels/robot/adapter.py', 'examples/channels/robot/manifest.json',
@@ -97,10 +102,13 @@ def test_admin_browses_and_downloads_matching_development_package(serve, tmp_pat
                 'templates/source/adapter.py', 'templates/source/manifest.json',
                 'templates/channel/adapter.py', 'templates/channel/manifest.json',
             }
+            assert '# 内网消息通知网关' in archive.read('GLOSSARY.md').decode()
             root = Path(__file__).resolve().parents[1]
             for name in ('requirements.txt', 'gateway/adapter_sdk.py', 'gateway/adapter_contract.py',
-                         'docs/adapters/contract.md'):
+                         'gateway/field_paths.py', 'docs/adapters/contract.md',
+                         'docs/adapters/source-guide.md', 'docs/adapters/faq.md'):
                 assert archive.read(name) == (root / name).read_bytes()
+            assert archive.read('GLOSSARY.md') == (root / 'docs/adapters/release/GLOSSARY.md').read_bytes()
         assert all(url.startswith(origin + '/') for url in requested)
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         assert any(row['path'] == base + '/package' and row['status'] == 200

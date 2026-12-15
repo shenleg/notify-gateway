@@ -41,7 +41,8 @@ def send_once(*, channel: dict, address: str, body: str, subject: str, delivery_
         message['To'] = address
         message['Subject'] = subject
         message['Date'] = formatdate(usegmt=True)
-        message['Message-ID'] = f'<{delivery_id}@{Address(addr_spec=sender).domain}>'
+        # 发件人可随配置变更；稳定的投递标识不应依赖当前 SMTP 账号或发件域。
+        message['Message-ID'] = f'<{delivery_id}@notify-gateway.invalid>'
         message.set_content(body, cte='quoted-printable')
         # 共享模板是纯文本；转义后才能在 HTML 邮件里安全保留事件内容和换行。
         message.add_alternative(f'<html><body><pre>{escape(body)}</pre></body></html>',

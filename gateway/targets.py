@@ -6,6 +6,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from .config_schema import ConfigError
+from .field_paths import lookup_path
 from .people import resolve_person
 
 admin = APIRouter(prefix='/group-chats')
@@ -69,18 +70,6 @@ def _replace_groups(request: Request, entries: list[_GroupEntry]):
     return config['group_chats']
 
 
-def _field(event, path):
-    value = event
-    for piece in path.split('.'):
-        if isinstance(value, dict):
-            value = value.get(piece)
-        elif isinstance(value, list) and piece.isascii() and piece.isdecimal() and int(piece) < len(value):
-            value = value[int(piece)]
-        else:
-            return None
-    return value
-
-
 def resolve_targets(event: dict, config: dict, targets: list[FixedPerson | DynamicPerson | GroupChat]) -> list[dict]:
     """按 targets 顺序解析 event 的个人和群聊目标；不读取存储也不依赖渠道。
 
@@ -110,7 +99,7 @@ def resolve_targets(event: dict, config: dict, targets: list[FixedPerson | Dynam
                                 'name': person['name'], 'email': person.get('email'),
                                 'lan_account': person.get('lan_account')})
             continue
-        accounts = _field(event, target.field)
+        accounts = lookup_path(event, target.field, default=None)
         accounts = accounts if isinstance(accounts, list) else [accounts]
         if not accounts:
             results.append({'target': target.field, 'status': 'missing', 'reason': '动态字段没有来源账号'})

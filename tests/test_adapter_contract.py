@@ -68,6 +68,30 @@ def test_source_contract():
         assert f'PASS {name}' in result.stdout
 
 
+@pytest.mark.parametrize(('section', 'path', 'accepted'), [
+    ('rule_fields', 'data.build.name', True),
+    ('template_variables', 'data.build.name', True),
+    ('rule_fields', 'data.build..name', False),
+    ('template_variables', 'data.build.name | upper', False),
+    ('template_variables', 'occurred_at', True),
+    ('template_variables', 'source_id', True),
+    ('rule_fields', 'source_id', True),
+])
+def test_source_contract_checks_runtime_field_paths(tmp_path, section, path, accepted):
+    """公开契约区分声明路径与模板指令，并识别运行时补充的事件源标识。"""
+    folder = tmp_path / 'build'
+    shutil.copytree(_EXAMPLES / 'sources/build', folder)
+    manifest_path = folder / 'manifest.json'
+    manifest = json.loads(manifest_path.read_text())
+    manifest[section] = {path: '测试字段'}
+    manifest_path.write_text(json.dumps(manifest))
+    result = _check('source', folder)
+    if accepted:
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode == 1 and section in result.stderr
+
+
 def test_channel_contract():
     """渠道向受控回环接收端实际发送，且区分五种单次投递结果。"""
     result = _check('channel', _EXAMPLES / 'channels/robot')

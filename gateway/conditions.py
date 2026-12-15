@@ -6,6 +6,7 @@ from pydantic import Field, TypeAdapter, ValidationError
 from pydantic_core import SchemaError
 
 from .config_schema import ConfigError
+from .field_paths import MISSING, lookup_path, valid_rule_path
 
 
 def _pattern(value):
@@ -33,7 +34,7 @@ def _check(node, depth):
     if node.keys() != {'field', 'op', 'value'}:
         raise ConfigError('请填写 field、op、value 或逻辑组合')
     field, op, value = node['field'], node['op'], node['value']
-    if not isinstance(field, str) or not all(part.strip() for part in field.split('.')):
+    if not valid_rule_path(field):
         raise ConfigError('字段路径不能为空')
     if op == 'regex' and isinstance(value, str):
         try:
@@ -95,12 +96,5 @@ def matches(event: dict, conditions: dict | list) -> bool:
         return any(matches(event, node) for node in conditions['any'])
     if 'not' in conditions:
         return not matches(event, conditions['not'])
-    actual = event
-    for part in conditions['field'].split('.'):
-        if isinstance(actual, dict) and part in actual:
-            actual = actual[part]
-        elif isinstance(actual, list) and part.isdecimal() and len(part) <= len(str(len(actual))) and int(part) < len(actual):
-            actual = actual[int(part)]
-        else:
-            return False
-    return _compare(actual, conditions['op'], conditions['value'])
+    actual = lookup_path(event, conditions['field'])
+    return actual is not MISSING and _compare(actual, conditions['op'], conditions['value'])

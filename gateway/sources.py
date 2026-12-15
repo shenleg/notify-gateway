@@ -4,10 +4,10 @@ import sqlite3
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import adapter_settings, events, gitea, inbound, worker
+from . import adapter_settings, events, gitea, inbound
 from .adapter_sdk import Adapter, InvalidField, SourceManifest, SourceRequest
 from .config_schema import ConfigError
 
@@ -228,7 +228,7 @@ def _from_adapter(request, db, source, body):
 
 
 @hooks.post('/{source_id}', status_code=202)
-def _receive(source_id: str, request: Request, tasks: BackgroundTasks, body: bytes = Depends(_raw)):
+def _receive(source_id: str, request: Request, body: bytes = Depends(_raw)):
     store = request.app.state.store
     with store.transaction() as db:
         source = _find(store.read_config(), source_id)
@@ -245,5 +245,5 @@ def _receive(source_id: str, request: Request, tasks: BackgroundTasks, body: byt
             sensitive_fields = [*sensitive_fields, *sensitive]
         receipt = events.accept(db, source_id, event, sensitive_fields, source_type=source['type'], body=body)
     request.state.trace_id = receipt['trace_id']
-    tasks.add_task(worker.process_pending, store, request.app.state.wake)
+    request.app.state.event_wake.set()
     return receipt

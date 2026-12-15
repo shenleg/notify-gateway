@@ -82,6 +82,7 @@ def test_configured_adapter_failure_keeps_builtin_operational(serve, tmp_path, m
         with serve() as client:
             client.post('/api/login', json=_ACCOUNT).raise_for_status()
             assert '加载失败' in client.get(_CATALOG).raise_for_status().json()['errors']['robot']
+            assert client.get('/health/ready').raise_for_status().json()['config'] == 'ok'
             config = client.get('/api/admin/config').raise_for_status().json()
             draft = {'version': config['version'], 'yaml': config['yaml'].replace(url, url + '/unverified')}
             assert client.put('/api/admin/config', json=draft).status_code == 422

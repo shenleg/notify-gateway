@@ -97,7 +97,7 @@ def create_app() -> FastAPI:
             storage = 'ok'
         except (sqlite3.Error, OSError):
             config_state, storage = 'unknown', 'error'
-        running = app.state.processor.is_alive()
+        running = app.state.processor.is_alive() and app.state.planner.is_alive()
         ok = running and storage == 'ok' and config_state in ('ok', 'fallback')
         return JSONResponse({'ready': ok, 'config': config_state, 'storage': storage,
                              'processor': 'ok' if running else 'stopped'}, status_code=200 if ok else 503)

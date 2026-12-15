@@ -121,7 +121,9 @@ def test_partial_review_delivery(serve, tmp_path, monkeypatch):
             'name': template['name'], 'body': '新模板 {{ data.title }}', 'subject': '新主题',
         }).raise_for_status()
         auth['password'] = 'smtp-fixture-after'
-        channel = client.put(f'{_CHANNELS}/{mail}', json=form | auth).raise_for_status().json()
+        channel = client.put(f'{_CHANNELS}/{mail}', json=form | auth | {
+            'sender': 'gateway@rotated.example.test',
+        }).raise_for_status().json()
         timeline_path = f'{_ADMIN}/events/{trace}/timeline'
         result = client.post(f'{_DELIVERIES}/resend', json={'trace_id': trace}).raise_for_status().json()
         assert result['queued'] == [failed['delivery_id']]
@@ -142,8 +144,9 @@ def test_partial_review_delivery(serve, tmp_path, monkeypatch):
             assert str(message['Subject']) == '评审：<渲染器>'
             assert '请评审 <渲染器>' in message.get_body(('plain',)).get_content()
             assert '请评审 &lt;渲染器&gt;' in message.get_body(('html',)).get_content()
+        assert str(received[-1][2]['From']) == 'gateway@rotated.example.test'
         assert {str(msg['Message-ID']) for msg in [*rejected, received[-1][2]]} == {
-            f'<{failed["delivery_id"]}@example.test>'}
+            f'<{failed["delivery_id"]}@notify-gateway.invalid>'}
         config_text = (tmp_path / 'config/gateway.yaml').read_text()
         config = yaml.safe_load(config_text)
         assert config['channels'] == client.get(_CHANNELS).raise_for_status().json()

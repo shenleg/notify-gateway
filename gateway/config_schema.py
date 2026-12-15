@@ -83,13 +83,13 @@ class Schema:
         self.instances: dict[str, dict[str, Callable]] = {'sources': {}, 'channels': {}}
 
     def validate(self, config: dict, db, previous: dict | None = None) -> None:
-        """校验 config；previous 仅用于核对不可用渠道未被改动。失败抛出 ConfigError。"""
+        """校验 config；previous 用于核对失载实例来自已校验配置且未被改动。失败抛出 ConfigError。"""
         for key in ('gateway_name', 'sources', 'channels'):
             if key not in config:
                 raise ConfigError(f'{key}：缺少必填字段')
         for key, value in config.items():
             if key in self.instances:
-                self._instances(key, value, previous.get('channels', []) if previous and key == 'channels' else [])
+                self._instances(key, value, (previous or {}).get(key, []))
             elif key in self.sections:
                 _check(key, self.sections[key], value)
             else:
@@ -110,7 +110,7 @@ class Schema:
             seen.add(item['id'])
             validator = self.instances[key].get(item['type'])
             if not validator:
-                # 失去实现的渠道只能原样保留，不得趁清单不可用时注入未经校验的配置。
+                # 失去实现的实例只能原样保留，不得趁清单不可用时注入未经校验的配置。
                 if item in saved:
                     continue
                 raise ConfigError(f'{path}.type：未注册的实例类型')

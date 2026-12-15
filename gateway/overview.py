@@ -34,7 +34,7 @@ def _overview(request: Request):
         return {'time': now.isoformat(timespec='seconds'), 'events': events, 'succeeded': succeeded, 'failed': failed,
                 'completed': completed, 'success_rate': round(100 * succeeded / completed, 1) if completed else None,
                 'backlog': backlog, 'held': held, 'channels': channels,
-                'processor': 'ok' if state.processor.is_alive() else 'stopped'}
+                'processor': 'ok' if state.processor.is_alive() and state.planner.is_alive() else 'stopped'}
 
 
 def _channel_status(db, channel):

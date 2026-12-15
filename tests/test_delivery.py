@@ -1,8 +1,10 @@
 """用真实 HTTP、受控接收端及网关进程核对主分支推送的完整处理结果。"""
 
 import os
+import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from threading import Event
 
 import yaml
@@ -123,6 +125,55 @@ def test_concurrent_push_to_slow_receiver(serve, tmp_path):
         assert 'private-' not in str(task) and 'example-channel' not in str(task)
         client.post('/api/admin/logout').raise_for_status()
         assert client.get(_DELIVERIES).status_code == 401
+
+
+def test_acknowledged_event_recovers_without_another_request(serve, tmp_path):
+    """单条已确认事件的入队回滚不阻塞其他事件，解除故障后无需重投即补齐任务。"""
+    with _receiver() as (url, received), serve() as client:
+        _login(client, tmp_path)
+        form = _bind(client, url)
+        client.put(_RULE, json=form).raise_for_status()
+        with closing(sqlite3.connect(tmp_path / 'data/gateway.sqlite3')) as db:
+            # 入站必须成功，只阻断第一条事件的结算；已建任务也必须随事务回滚。
+            db.execute("""CREATE TRIGGER transient_fault BEFORE UPDATE OF processed_at ON events
+                          WHEN instr(old.envelope, 'planning-fault-fixture') > 0
+                          BEGIN SELECT RAISE(ABORT, 'fixture: planning commit blocked'); END""")
+            bad = _MAIN | {'head_commit': _MAIN['head_commit'] | {'message': 'planning-fault-fixture'}}
+            trace = _push(client, form['source_id'], payload=bad).raise_for_status().json()['trace_id']
+            good = _MAIN | {'after': 'c' * 40}
+            good_trace = _push(client, form['source_id'], payload=good).raise_for_status().json()['trace_id']
+            settled = _wait_task(client, good_trace, 'success')
+            assert [body['delivery_id'] for _, _, body in received] == [settled['delivery_id']]
+            db.execute('DROP TRIGGER transient_fault')
+        task = _wait_task(client, trace, 'success')
+        assert len(task['attempts']) == 1
+        assert [body['delivery_id'] for _, _, body in received] == [settled['delivery_id'], task['delivery_id']]
+
+
+def test_delivery_finish_recovers_without_resending(serve, tmp_path):
+    """接收端已确认、结果暂时未能入库时，只重新结算，不发第二个请求。"""
+    with _receiver() as (url, received), serve() as client:
+        _login(client, tmp_path)
+        form = _bind(client, url)
+        client.put(_RULE, json=form).raise_for_status()
+        with closing(sqlite3.connect(tmp_path / 'data/gateway.sqlite3')) as db:
+            db.execute("""CREATE TRIGGER transient_fault BEFORE UPDATE OF status ON deliveries
+                          WHEN new.status = 'success'
+                          BEGIN SELECT RAISE(ABORT, 'fixture: delivery result blocked'); END""")
+            trace = _push(client, form['source_id'], payload=_MAIN).raise_for_status().json()['trace_id']
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline:
+                errors = client.get('/api/admin/logs/system').raise_for_status().json()
+                if any('投递队列存储暂不可用' in entry['message'] for entry in errors):
+                    break
+                time.sleep(0.03)
+            else:
+                raise AssertionError('未观察到投递结算存储故障')
+            assert len(received) == 1
+            db.execute('DROP TRIGGER transient_fault')
+        task = _wait_task(client, trace, 'success')
+        assert len(task['attempts']) == len(received) == 1
+        assert client.get('/health/ready').raise_for_status().json()['processor'] == 'ok'
 
 
 def test_kill_before_first_send(serve, tmp_path):
