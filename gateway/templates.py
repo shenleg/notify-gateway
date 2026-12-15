@@ -238,7 +238,8 @@ class _TemplateTest(_Preview):
 
 @admin.post('/test')
 def _test(request: Request, form: _TemplateTest):
-    message = _preview_messages(request, form)['messages']['webhook']
+    preview = _preview_messages(request, form)
     return channels.send_test(request.app.state.store, request.app.state.channel_adapters,
                               target_channel_id=form.target_channel_id,
-                              message=message.body, actor=request.state.actor, action='templates.test')
+                              message=preview['messages']['webhook'].body, actor=request.state.actor,
+                              action='templates.test', event=preview['event'])

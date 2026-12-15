@@ -4,11 +4,40 @@ import { AdapterFields, readAdapterSettings, type Manifest } from './AdapterForm
 import { api } from './api';
 import { NwtChannels } from './NwtChannels';
 
+type Protocol = {
+  method?: 'POST' | 'PUT' | 'PATCH'; body_format?: 'json' | 'form' | 'text';
+  headers?: Record<string, string>; body_template?: string; timeout_seconds?: number;
+  signature_header?: string; success?: { field: string; value: string | boolean | number | null };
+};
+const authNames = { none: '无认证', bearer: 'Bearer', basic: 'Basic', header: '自定义认证头' };
 type Channel = {
   id: string; type: string; name: string; enabled: boolean;
   host?: string; port?: number; sender?: string; encryption?: 'none' | 'starttls' | 'tls';
-  url?: string; auth?: 'none' | 'bearer' | 'password'; settings?: Record<string, string>;
+  url?: string; auth?: keyof typeof authNames | 'password'; auth_header?: string;
+  protocol?: Protocol; settings?: Record<string, string>;
 };
+
+function readProtocol(data: FormData): Protocol {
+  const headers = String(data.get('headers')).trim();
+  const field = String(data.get('success_field')).trim();
+  const expected = String(data.get('success_value')).trim();
+  let parsedHeaders;
+  let value;
+  try { parsedHeaders = headers ? JSON.parse(headers) : undefined; }
+  catch { throw new Error('普通请求头须填写 JSON 对象'); }
+  if (field || expected) {
+    if (!field || !expected) throw new Error('成功字段路径和成功值须同时填写');
+    try { value = JSON.parse(expected); }
+    catch { throw new Error('成功值须填写有效的 JSON 标量'); }
+  }
+  const body = String(data.get('body_template'));
+  return {
+    method: data.get('method') as Protocol['method'], body_format: data.get('body_format') as Protocol['body_format'],
+    timeout_seconds: Number(data.get('timeout_seconds')), headers: parsedHeaders,
+    body_template: body || undefined, signature_header: String(data.get('signature_header')).trim() || undefined,
+    success: field ? { field, value } : undefined,
+  };
+}
 type TestRecord = {
   id: number; name: string; time: string; status: string; detail: string; http_status: number | null;
 };
@@ -100,7 +129,12 @@ function StandardChannels() {
             ...common, auth, host: String(data.get('host')).trim(), port: Number(data.get('port')),
             sender: String(data.get('sender')).trim(), encryption: data.get('encryption'),
             username: data.get('username') || undefined, password: data.get('password') || undefined,
-          } : { ...common, auth, url: String(data.get('url')).trim(), token: data.get('token') || undefined });
+          } : {
+            ...common, auth, url: String(data.get('url')).trim(), token: data.get('token') || undefined,
+            auth_header: data.get('auth_header') || undefined, username: data.get('username') || undefined,
+            password: data.get('password') || undefined, signing_secret: data.get('signing_secret') || undefined,
+            protocol: readProtocol(data),
+          });
         edit();
         await load();
       });
@@ -129,13 +163,43 @@ function StandardChannels() {
       <label>接收地址<input type="url" name="url" defaultValue={editing.url} required
         placeholder="https://hooks.example/receive" maxLength={2048} /></label>
       <label>认证方式<select value={editing.auth} onChange={event => setEditing({
-        ...editing, auth: event.target.value === 'bearer' ? 'bearer' : 'none',
+        ...editing, auth: event.target.value as Channel['auth'],
       })}>
-        <option value="none">无认证</option><option value="bearer">Bearer</option>
+        {Object.entries(authNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>
       {editing.auth === 'bearer' && <label>Bearer 令牌<input name="token" type="password"
         autoComplete="new-password" required={!editing.id}
         placeholder={editing.id ? '留空沿用原令牌，更换地址须重新填写' : ''} /></label>}
+      {editing.auth === 'basic' && <>
+        <label>Basic 用户名<input name="username" autoComplete="off" required={!editing.id} /></label>
+        <label>Basic 密码<input name="password" type="password" autoComplete="new-password" required={!editing.id} /></label>
+      </>}
+      {editing.auth === 'header' && <>
+        <label>认证头名称<input name="auth_header" defaultValue={editing.auth_header} required /></label>
+        <label>认证头凭据<input name="token" type="password" autoComplete="new-password" required={!editing.id} /></label>
+      </>}
+      <details>
+        <summary>请求协议</summary>
+        <label>请求方法<select name="method" defaultValue={editing.protocol?.method ?? 'POST'}>
+          <option>POST</option><option>PUT</option><option>PATCH</option>
+        </select></label>
+        <label>请求体格式<select name="body_format" defaultValue={editing.protocol?.body_format ?? 'json'}>
+          <option value="json">JSON</option><option value="form">表单</option><option value="text">纯文本</option>
+        </select></label>
+        <label>超时（秒）<input name="timeout_seconds" type="number" min="1" max="60" required
+          defaultValue={editing.protocol?.timeout_seconds ?? 5} /></label>
+        <label>普通请求头<textarea name="headers" rows={2} placeholder={'{"X-Service":"build"}'}
+          defaultValue={editing.protocol?.headers && JSON.stringify(editing.protocol.headers, null, 2)} /></label>
+        <label>请求体模板<textarea name="body_template" rows={4} defaultValue={editing.protocol?.body_template}
+          placeholder={'留空使用默认格式；JSON 或表单示例：{"text":"{{ message }}"}'} /></label>
+        <label>签名头名称（HMAC-SHA256）<input name="signature_header" defaultValue={editing.protocol?.signature_header}
+          placeholder="留空不签名" /></label>
+        <label>签名密钥<input name="signing_secret" type="password" autoComplete="new-password" /></label>
+        <label>成功字段路径<input name="success_field" defaultValue={editing.protocol?.success?.field}
+          placeholder="留空仅检查 HTTP 2xx" /></label>
+        <label>成功值（JSON）<input name="success_value"
+          defaultValue={editing.protocol?.success && JSON.stringify(editing.protocol.success.value)} placeholder="true" /></label>
+      </details>
       </>}
       <label className="channel-enable"><input type="checkbox" name="enabled"
         defaultChecked={editing.enabled} />启用渠道</label>
@@ -146,7 +210,7 @@ function StandardChannels() {
     </form> : <>
       {channels.map(channel => <div key={channel.id} className="channel-row">
         <div><strong>{channel.name}</strong> · {!available(channel) ? '适配器不可用' : channel.enabled ? '已启用' : '已停用'}
-          <div>{endpoint(channel)}{channel.type === 'smtp' && ' · SMTP'}{channel.type === 'webhook' && ` · ${channel.auth === 'bearer' ? 'Bearer' : '无认证'}`}</div>
+          <div>{endpoint(channel)}{channel.type === 'smtp' && ' · SMTP'}{channel.type === 'webhook' && ` · ${authNames[(channel.auth ?? 'none') as keyof typeof authNames]}`}</div>
         </div>
         <button className="plain" aria-label={`编辑${channel.name}`} disabled={busy || !available(channel)}
           onClick={() => edit(channel)}>编辑</button>

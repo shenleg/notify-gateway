@@ -32,6 +32,9 @@ def _tasks(db, rows):
     records = []
     for row in rows:
         record = dict(row)
+        # 协议正文快照只给发送器使用，不能跟随列表或时间线导出。
+        record.pop('body')
+        record.pop('body_format')
         record.pop('suppress_retry')
         record.pop('retry_after_attempt_id')
         mode = delivery_mode(db, row['delivery_id'])

@@ -58,7 +58,12 @@ def test_channel_close_requires_current_preview_and_does_not_backfill(serve, tmp
         assert client.put(_CONTROL, json=close | {'confirmation': preview['confirmation']}).raise_for_status().json()['cancelled'] == 2
         for trace in (first, second):
             tasks = _states(client, trace, {channel: 'cancelled', other: 'success'})
-            assert not next(t for t in tasks if t['channel_id'] == channel)['attempts']
+            cancelled = next(t for t in tasks if t['channel_id'] == channel)
+            assert not cancelled['attempts']
+            timeline = client.get(f'/api/admin/events/{trace}/timeline').raise_for_status().json()
+            recorded = next(t for t in timeline['deliveries'] if t['delivery_id'] == cancelled['delivery_id'])
+            assert recorded['status'] == 'cancelled' and recorded['control_mode'] == 'closed'
+            assert recorded['cancellation_reason'] and recorded['attempts'] == []
         audit = client.get('/api/admin/audit').json()[0]
         assert audit['action'] == 'notification_control.close'
         assert audit['details'] == scope | {'cancelled': 2}

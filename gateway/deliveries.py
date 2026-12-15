@@ -8,6 +8,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from . import webhook
 from .delivery_result import SendResult
 from .notification_controls import control_predicate, delivery_mode
 from .store import Store
@@ -67,6 +68,9 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
     # 旧版已结算的异常没有约定重试时间，升级时不能无条件重发。
     if 'next_retry_at' not in columns:
         db.execute('ALTER TABLE deliveries ADD COLUMN next_retry_at TEXT')
+    if 'body' not in columns:
+        db.execute('ALTER TABLE deliveries ADD COLUMN body BLOB')
+        db.execute('ALTER TABLE deliveries ADD COLUMN body_format TEXT')
     if 'recovery_status' not in columns:
         db.execute('ALTER TABLE deliveries ADD COLUMN recovery_status TEXT')
     for name, kind in {'source_id': 'TEXT', 'event_type': 'TEXT',
@@ -94,16 +98,28 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
 
 
 def enqueue(db: sqlite3.Connection, trace_id: str, channel_id: str, address: str, message: str,
-            subject: str | None = None, *, source_id: str, event_type: str, rule_id: str, channel_type: str) -> None:
-    """在 db 的事件结算事务为 trace_id 固定渠道、地址、内容及策略归属；无返回值，写入错误透传。"""
-    notification_id = uuid4().hex
+            subject: str | None = None, *, source_id: str, event_type: str, rule_id: str,
+            channel_type: str, protocol: dict | None = None, event: dict | None = None) -> None:
+    """在 db 内为 trace_id 固定渠道、地址、内容、策略归属及可选 Webhook 正文快照；无返回值，写入失败透传。"""
+    notification_id, delivery_id = uuid4().hex, uuid4().hex
+    body = body_format = None
+    if protocol is not None:
+        settings = webhook.Protocol.model_validate(protocol)
+        body_format = settings.body_format
+        try:
+            body = webhook.render_body(settings, message=message, notification_id=notification_id,
+                                       delivery_id=delivery_id, event=event)
+        except (ValueError, RecursionError):
+            # 保留任务以便追踪固定原因；缺字段不触发 HTTP，亦不回滚其他任务。
+            pass
     db.execute('INSERT INTO notifications(notification_id,trace_id,target) VALUES (?,?,?)',
                (notification_id, trace_id, address))
-    db.execute('''INSERT INTO deliveries(delivery_id,notification_id,channel_id,channel_type,address,message,
-                                            subject,created_at,source_id,event_type,rule_id)
-                  VALUES (?,?,?,?,?,?,?,?,?,?,?)''',
-               (uuid4().hex, notification_id, channel_id, channel_type, address, message, subject,
-                datetime.now(UTC).isoformat(), source_id, event_type, rule_id))
+    db.execute('''INSERT INTO deliveries
+                  (delivery_id,notification_id,channel_id,channel_type,address,message,subject,created_at,
+                   source_id,event_type,rule_id,body,body_format)
+                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+               (delivery_id, notification_id, channel_id, channel_type, address, message, subject,
+                datetime.now(UTC).isoformat(), source_id, event_type, rule_id, body, body_format))
 
 
 def claim(db: sqlite3.Connection) -> tuple[dict | None, float | None]:
@@ -123,7 +139,7 @@ def claim(db: sqlite3.Connection) -> tuple[dict | None, float | None]:
             return None, delay
         delivery_id = pending['delivery_id']
     task = db.execute("""UPDATE deliveries SET status='sending', next_retry_at=NULL WHERE delivery_id=?
-                         RETURNING delivery_id, notification_id, channel_id, channel_type, address, message, subject""",
+                         RETURNING delivery_id, notification_id, channel_id, channel_type, address, message, subject, body, body_format""",
                       (delivery_id,)).fetchone()
     db.execute("INSERT INTO attempts(delivery_id, started_at, status) VALUES (?, ?, 'sending')",
                (delivery_id, now.isoformat()))

@@ -232,7 +232,7 @@ class _Simulation(BaseModel, extra='forbid'):
     event: _PastedEvent | None = None
 
 
-def _simulate(request: Request, form: _Simulation) -> dict:
+def _simulate(request: Request, form: _Simulation) -> tuple[dict, dict]:
     if (form.trace_id is None) == (form.event is None):
         raise HTTPException(422, '请选择一个历史事件或粘贴事件 JSON')
     store = request.app.state.store
@@ -256,12 +256,12 @@ def _simulate(request: Request, form: _Simulation) -> dict:
             event = events.load_envelope(db, form.trace_id)
             if event is None:
                 raise HTTPException(404, '历史事件不存在')
-    return evaluate(event, config)
+    return evaluate(event, config), event
 
 
 @admin.post('/simulate')
 def _preview(request: Request, form: _Simulation):
-    plan = _simulate(request, form)
+    plan, _ = _simulate(request, form)
     store = request.app.state.store
     with store.transaction() as db:
         store.audit(db, request.state.actor, 'rules.simulate')
@@ -275,14 +275,15 @@ class _RuleTest(_Simulation):
 
 @admin.post('/test')
 def _test(request: Request, form: _RuleTest):
-    tasks = _simulate(request, form)['tasks']
+    plan, event = _simulate(request, form)
+    tasks = plan['tasks']
     if form.task_index >= len(tasks):
         raise HTTPException(422, '没有可测试的消息，请重新模拟')
-    # 只复用模拟正文；正式实例及地址都不能流入测试发送。
+    # 只复用正文和脱敏业务事件；正式实例及地址都不能流入测试发送。
     return channels.send_test(request.app.state.store, request.app.state.channel_adapters,
                               target_channel_id=form.target_channel_id,
                               message=tasks[form.task_index]['message'], actor=request.state.actor,
-                              action='rules.test')
+                              action='rules.test', event=event)
 
 
 @admin.get('/push')

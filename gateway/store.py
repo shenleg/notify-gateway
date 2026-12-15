@@ -46,8 +46,13 @@ class Store:
                 digest BLOB PRIMARY KEY, expires INTEGER NOT NULL)''')
             db.execute('''CREATE TABLE IF NOT EXISTS auth.channel_tokens (
                 channel_id TEXT PRIMARY KEY, token TEXT NOT NULL, url TEXT)''')
-            if 'url' not in {row['name'] for row in db.execute('PRAGMA auth.table_info(channel_tokens)')}:
-                db.execute('ALTER TABLE auth.channel_tokens ADD COLUMN url TEXT')
+            columns = {row['name'] for row in db.execute('PRAGMA auth.table_info(channel_tokens)')}
+            # 老实例只有 Bearer 令牌；默认绑定保留已有授权，不把它转换成其他认证方式。
+            for name, definition in {'url': 'TEXT', 'auth_mode': "TEXT NOT NULL DEFAULT 'bearer'",
+                                     'auth_header': 'TEXT', 'signing_secret': 'TEXT',
+                                     'signature_header': 'TEXT'}.items():
+                if name not in columns:
+                    db.execute(f'ALTER TABLE auth.channel_tokens ADD COLUMN {name} {definition}')
             db.execute('''CREATE TABLE IF NOT EXISTS channel_tests (
                 id INTEGER PRIMARY KEY, time TEXT NOT NULL, channel_id TEXT NOT NULL,
                 name TEXT NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL, http_status INTEGER)''')

@@ -94,14 +94,17 @@ def process_pending(store: Store) -> None:
 
     with store.transaction() as db:
         config = store.read_config()
+        protocols = {channel['id']: channel.get('protocol') or {}
+                     for channel in config['channels'] if channel['type'] == 'webhook'}
         rows = db.execute("SELECT * FROM events WHERE status='pending'").fetchall()
         active_closures = notification_controls.closed_scopes(db)
         for row in rows:
-            event = _envelope(row)
+            envelope = _envelope(row)
             closed = {tuple(scope) for scope in json.loads(row['closed_scopes'])}
             closed.update(active_closures)
-            kind = row['control_event_type'] or event['type']
-            event['type'] = kind
+            kind = row['control_event_type'] or envelope['type']
+            # 原始类型用于匹配控制范围；出站协议模板只读入站时已脱敏的信封。
+            event = envelope | {'type': kind}
 
             def is_closed(channel_id, rule_id):
                 """判断规则或渠道是否关闭；空渠道仅检查更宽范围。"""
@@ -125,7 +128,8 @@ def process_pending(store: Store) -> None:
             for task in plan['tasks']:
                 deliveries.enqueue(db, row['trace_id'], task['channel_id'], task['address'],
                                    task['message'], subject=task['subject'], channel_type=task['channel_type'],
-                                   source_id=row['source_id'], event_type=kind, rule_id=task['rule_id'])
+                                   source_id=row['source_id'], event_type=kind, rule_id=task['rule_id'],
+                                   protocol=protocols.get(task['channel_id']), event=envelope)
             db.execute('''UPDATE events SET status=?, reason=?, rule_results=?, processed_at=?, outcome=?
                           WHERE trace_id=?''', (plan['status'], plan['reason'],
                        json.dumps(redact(plan['results'], store.sensitive_fields)), processed_at, outcome, row['trace_id']))
