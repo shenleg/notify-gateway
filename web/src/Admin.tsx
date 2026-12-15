@@ -9,6 +9,7 @@ import { Overview } from './Overview';
 import { People } from './People';
 import { Rules } from './Rules';
 import { Sources } from './Sources';
+import { Templates } from './Templates';
 
 const pages = [
   { id: 'settings', label: '网关管理', component: Settings },
@@ -17,6 +18,7 @@ const pages = [
   { id: 'overview', label: '概览', component: Overview },
   { id: 'people', label: '人员目录', component: People },
   { id: 'rules', label: '通知规则', component: Rules },
+  { id: 'templates', label: '消息模板', component: Templates },
   { id: 'events', label: '事件记录', component: Events },
   { id: 'logs', label: '日志查询', component: Logs },
   { id: 'config', label: '配置管理', component: Config },

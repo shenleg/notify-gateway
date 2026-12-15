@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, channels, config, deliveries, events, logs, overview, people, rules, sources, worker
+from . import auth, channels, config, deliveries, events, logs, overview, people, rules, sources, templates, worker
 from .adapter_sdk import SourceManifest, discover
 from .config_schema import ConfigError
 from .store import Store
@@ -32,11 +32,14 @@ def create_app() -> FastAPI:
     for kind in app.state.source_adapters:
         store.register_instance('sources', kind, sources.ExternalConfig.model_validate)
     store.register_config('gateway_name', lambda value: _Settings(gateway_name=value))
+    store.register_config('templates', templates.validate_config)
     store.register_config('people', people.validate_config)
     store.register_config('push_rule', rules.PushRule.model_validate)
+    store.register_config('rules', rules.validate_config)
     store.register_config('retry_policy', deliveries.RetryPolicy.model_validate)
     store.register_config('sensitive_fields', logs.validate_config)
     store.register_instance('sources', 'gitea', sources.validate_config)
+    store.register_instance('sources', 'webhook', sources.InboundConfig.model_validate)
     store.register_instance('channels', 'webhook', channels.validate_config)
     store.register_config_check(lambda value, db: sources.check_secrets(value, db, app.state.source_adapters))
     store.register_config_check(channels.check_tokens)
@@ -93,6 +96,7 @@ def create_app() -> FastAPI:
     admin.include_router(channels.admin)
     admin.include_router(config.admin)
     admin.include_router(sources.admin)
+    admin.include_router(templates.admin)
     admin.include_router(people.admin)
     admin.include_router(rules.admin)
     with store.transaction() as db:
