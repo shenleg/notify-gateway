@@ -1,5 +1,7 @@
 """经隔离网关及 loopback nwtweb 契约端验证内网通管理操作。"""
 
+import csv
+import io
 import json
 import os
 import time
@@ -422,6 +424,11 @@ def test_replay_freezes_new_nwt_target_without_marking_it_duplicate(serve, tmp_p
         assert next(t for t in tasks if t['delivery_id'] == delivery_id)['target_id'] == 'new-group'
         assert [(path, body['group_id']) for _, path, _, body in received] == [
             ('/send/group', 'old-group'), ('/send/group', 'new-group'),
+        ]
+        export = client.get(f'{_TASKS}/export', params={'trace_id': trace, 'format': 'csv'}).raise_for_status()
+        rows = csv.DictReader(io.StringIO(export.text.lstrip('﻿')))
+        assert [(row['target_kind'], row['target_id']) for row in rows] == [
+            ('group', 'old-group'), ('group', 'new-group'),
         ]
 
 

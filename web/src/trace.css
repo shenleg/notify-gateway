@@ -11,3 +11,10 @@
 .trace-timeline pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .trace-timeline details { margin-top: 12px; }
 .record-address { overflow-wrap: anywhere; }
+
+.record-actions { flex-wrap: wrap; align-items: center; }
+.record-controls { margin-block: 12px; }
+.record-filter-fields input { min-width: 0; width: 100%; }
+.record-json { min-width: 0; }
+.record-json pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24rem; overflow: auto; }
+.system-stream > div > .record-json { grid-column: 1 / -1; }

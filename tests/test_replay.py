@@ -107,6 +107,9 @@ def test_replay_in_browser(serve, tmp_path):
         expect(panel.get_by_text(url, exact=True)).to_be_visible()
         expect(panel.get_by_text('可能重复', exact=False)).to_be_visible()
         expect(panel.get_by_text('修复启动', exact=False)).to_be_visible()
+        with page.expect_response(lambda response: '/api/admin/events?' in response.url):
+            page.get_by_role('button', name='刷新事件').click()
+        expect(panel.get_by_text(url, exact=True)).to_be_visible()
         panel.get_by_role('button', name='取消预览').click()
         expect(panel).to_have_count(0)
         assert len(received) == 1 and _wait_task(client, trace, 'success') == original

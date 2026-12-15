@@ -1,6 +1,5 @@
 """装配网关的公共入口、受保护的管理接口和事件源接入入口。"""
 
-import json
 import os
 import sqlite3
 from pathlib import Path
@@ -147,20 +146,6 @@ def create_app() -> FastAPI:
             store.audit(db, request.state.actor, 'settings')
             store.write_config(config)
         return value
-
-    @admin.get('/audit')
-    def audit():
-        with store.transaction(write=False) as db:
-            # 首屏只展示最近 100 次操作，避免读出完整历史。
-            rows = db.execute('SELECT * FROM audit ORDER BY id DESC LIMIT 100')
-            result = []
-            for row in rows:
-                entry = dict(row) | {'success': bool(row['success'])}
-                details = entry.pop('details')
-                if details is not None:
-                    entry['details'] = json.loads(details)
-                result.append(entry)
-            return result
 
     app.include_router(auth.router)
     app.include_router(admin)

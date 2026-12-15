@@ -1,7 +1,7 @@
 // 显示原投递任务和尝试，提供单条、选中批次及事件补发。
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { api } from './api';
-import { deliveryStatus as outcomes, RecordFilters } from './RecordFilters';
+import { deliveryStatus as outcomes, Highlight, RecordControls, RecordFilters, RecordJson, useRecordList } from './RecordFilters';
 import { TraceTimeline } from './TraceTimeline';
 
 type Delivery = {
@@ -25,27 +25,17 @@ const unavailable: Record<string, string> = {
 };
 
 /** 显示全部最近任务或 traceId 对应的事件任务；revision 变化时刷新，失败时就地提示。 */
-export function DeliveryRecords({ traceId, revision }: { traceId?: string; revision?: object }) {
-  const [query, setQuery] = useState('');
+export function DeliveryRecords({ traceId, revision }: { traceId?: string; revision?: string }) {
   const [timeline, setTimeline] = useState('');
-  const path = 'admin/deliveries?' + (traceId ? 'trace_id=' + encodeURIComponent(traceId) : query);
-  const [tasks, setTasks] = useState<Delivery[]>();
+  const list = useRecordList<Delivery>('admin/deliveries', { paged: !traceId,
+    fixedQuery: traceId ? new URLSearchParams({ trace_id: traceId }).toString() : '', revision });
+  const { rows: tasks, error: loadError, refresh } = list;
   const [selected, setSelected] = useState<string[]>([]);
   const [result, setResult] = useState<Result>();
   const [error, setError] = useState('');
-  const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [refresh, setRefresh] = useState(0);
   const eligible = tasks?.filter(task => task.resend_blocked_reason === null) ?? [];
   const chosen = eligible.filter(task => selected.includes(task.delivery_id)).map(task => task.delivery_id);
-
-  useEffect(() => {
-    let disposed = false;
-    setLoadError('');
-    api<Delivery[]>(path).then(rows => { if (!disposed) setTasks(rows); })
-      .catch(err => { if (!disposed) setLoadError(err.message); });
-    return () => { disposed = true; };
-  }, [path, revision, refresh]);
 
   async function resend(scope: Scope) {
     setBusy(true);
@@ -56,8 +46,7 @@ export function DeliveryRecords({ traceId, revision }: { traceId?: string; revis
       setResult(queued);
       setSelected([]);
       // 排队已成功时，即使刷新读取失败，也不能让旧状态继续提供补发按钮。
-      setTasks(undefined);
-      setRefresh(value => value + 1);
+      refresh();
     } catch (err) { setError((err as Error).message); }
     finally { setBusy(false); }
   }
@@ -68,27 +57,27 @@ export function DeliveryRecords({ traceId, revision }: { traceId?: string; revis
     setError('');
     try {
       await api(`admin/deliveries/${encodeURIComponent(task.delivery_id)}/recovery-retry`, 'POST', { confirm: true });
-      setTasks(undefined);
-      setRefresh(value => value + 1);
+      refresh();
     } catch (err) { setError((err as Error).message); }
     finally { setBusy(false); }
   }
 
   function applyFilters(query: string) {
-    setTasks(undefined);
     setSelected([]);
     setResult(undefined);
     setError('');
     setTimeline('');
-    setQuery(query);
-    setRefresh(value => value + 1);
+    list.apply(query);
   }
 
   return <div className="delivery-records">
-    {!traceId && <RecordFilters onApply={applyFilters} />}
+    {!traceId && <>
+      <RecordFilters onApply={applyFilters} />
+      <RecordControls list={{ ...list, setPage: page => { setSelected([]); list.setPage(page); } }} />
+    </>}
     <div className="resend-actions">
       {!traceId && <button className="plain" disabled={busy} onClick={() => {
-        setError(''); setRefresh(value => value + 1);
+        setError(''); refresh();
       }}>刷新投递记录</button>}
       {tasks && (traceId
         ? <button disabled={busy || !!loadError || !eligible.length} onClick={() => void resend({ trace_id: traceId })}>补发此事件失败项</button>
@@ -134,13 +123,14 @@ export function DeliveryRecords({ traceId, revision }: { traceId?: string; revis
         <dt>{task.target_kind ? '服务地址' : '接收地址'}</dt><dd>{task.address}</dd>
         {task.target_kind && <><dt>{task.target_kind === 'group' ? '原始群聊 ID' : '原始用户 ID'}</dt><dd>{task.target_id}</dd></>}
         {task.subject && <><dt>消息主题</dt><dd>{task.subject}</dd></>}
-        <dt>消息正文</dt><dd className="delivery-message">{task.message}</dd>
+        <dt>消息正文</dt><dd className="delivery-message"><Highlight text={task.message} keyword={list.keyword} /></dd>
         <dt>创建时间</dt><dd>{new Date(task.created_at).toLocaleString('zh-CN')}</dd>
         {task.next_retry_at && <>
           <dt>下次重试</dt><dd><time dateTime={task.next_retry_at}>{new Date(task.next_retry_at).toLocaleString('zh-CN')}</time></dd>
         </>}
       </dl>
-      {task.attempts.map((attempt, index) => <div key={attempt.id}><p>
+      <RecordJson record={task} keyword={list.keyword} />
+      {Array.isArray(task.attempts) && task.attempts.map((attempt, index) => <div key={attempt.id}><p>
         第 {index + 1} 次尝试 · {new Date(attempt.started_at).toLocaleString('zh-CN')}
         {attempt.finished_at && ` 至 ${new Date(attempt.finished_at).toLocaleString('zh-CN')}`}
         {' · '}{outcomes[attempt.status]}

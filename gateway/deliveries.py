@@ -4,6 +4,7 @@ import json
 import sqlite3
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Annotated
 from uuid import uuid4
 
@@ -13,6 +14,7 @@ from pydantic import BaseModel, Field
 from . import nwt, webhook
 from .delivery_result import SendResult
 from .notification_controls import control_predicate, delivery_mode
+from .record_query import DEFAULT_PAGE_SIZE, list_response
 from .store import Store
 from .trace import query_records
 
@@ -191,8 +193,8 @@ def finish(db: sqlite3.Connection, delivery_id: str, result: SendResult | nwt.Se
 
 @admin.get('/deliveries')
 def _list(request: Request, trace_id: str | None = None):
-    return query_records(request.app.state.store, 'deliveries', request.query_params,
-                         limit=None if trace_id is not None else 100)
+    return list_response(request, partial(query_records, request.app.state.store, 'deliveries'),
+                         legacy_limit=None if trace_id is not None else DEFAULT_PAGE_SIZE)
 
 
 class _RecoveryChoice(BaseModel, extra='forbid'):
