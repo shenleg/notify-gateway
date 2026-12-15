@@ -4,9 +4,11 @@ import sqlite3
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
 
 from .delivery_result import SendResult
+from .store import Store
 
 admin = APIRouter()
 
@@ -78,3 +80,22 @@ def _list(request: Request, trace_id: str | None = None):
                                   (row['delivery_id'],))
             records.append(dict(row) | {'attempts': [dict(item) for item in attempts]})
         return records
+
+
+class _RecoveryChoice(BaseModel, extra='forbid'):
+    confirm: bool = Field(strict=True)
+
+
+@admin.post('/deliveries/{delivery_id}/recovery-retry', status_code=202)
+def _recovery_retry(request: Request, delivery_id: str, choice: _RecoveryChoice):
+    if not choice.confirm:
+        raise HTTPException(422, '请核对接收端记录并明确确认再次尝试')
+    with request.app.state.store.transaction() as db:
+        # 按投递标识原子领取确认，避免重复点击或并发请求多次入队。
+        selected = db.execute("""UPDATE deliveries SET status='pending'
+                                 WHERE delivery_id=? AND status='recovery_hold'""", (delivery_id,))
+        if not selected.rowcount:
+            raise HTTPException(409, '只能再次尝试恢复后待核对的投递任务')
+        Store.audit(db, request.state.actor, 'restore.retry')
+    request.app.state.wake.set()
+    return {'delivery_id': delivery_id}
