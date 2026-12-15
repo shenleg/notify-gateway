@@ -4,6 +4,7 @@ import json
 import sqlite3
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Annotated
 from uuid import uuid4
 
@@ -13,6 +14,7 @@ from pydantic import BaseModel, Field
 from . import nwt, webhook
 from .delivery_result import SendResult
 from .notification_controls import control_predicate, delivery_mode
+from .record_query import DEFAULT_PAGE_SIZE, list_response
 from .store import Store
 from .trace import query_records
 
@@ -108,8 +110,8 @@ def initialize(db: sqlite3.Connection, store: Store) -> None:
 def enqueue(db: sqlite3.Connection, trace_id: str, channel_id: str, address: str, message: str,
             subject: str | None = None, *, source_id: str, event_type: str, rule_id: str,
             channel_type: str, protocol: dict | None = None, event: dict | None = None,
-            target_kind: nwt.TargetKind | None = None, target_id: str | None = None) -> None:
-    """在 db 内为 trace_id 固定渠道、地址、内容、策略归属及可选原始内网通目标或 Webhook 正文；无返回值，写入失败透传。"""
+            target_kind: nwt.TargetKind | None = None, target_id: str | None = None) -> str:
+    """在 db 内为 trace_id 固定渠道、地址、内容、策略归属及可选原始内网通目标或 Webhook 正文；返回新投递标识，写入失败透传。"""
     notification_id, delivery_id = uuid4().hex, uuid4().hex
     body = body_format = None
     if protocol is not None:
@@ -129,6 +131,7 @@ def enqueue(db: sqlite3.Connection, trace_id: str, channel_id: str, address: str
                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                (delivery_id, notification_id, channel_id, channel_type, address, message, subject,
                 datetime.now(UTC).isoformat(), source_id, event_type, rule_id, body, body_format, target_kind, target_id))
+    return delivery_id
 
 
 def claim(db: sqlite3.Connection) -> tuple[dict | None, float | None]:
@@ -190,8 +193,8 @@ def finish(db: sqlite3.Connection, delivery_id: str, result: SendResult | nwt.Se
 
 @admin.get('/deliveries')
 def _list(request: Request, trace_id: str | None = None):
-    return query_records(request.app.state.store, 'deliveries', request.query_params,
-                         limit=None if trace_id is not None else 100)
+    return list_response(request, partial(query_records, request.app.state.store, 'deliveries'),
+                         legacy_limit=None if trace_id is not None else DEFAULT_PAGE_SIZE)
 
 
 class _RecoveryChoice(BaseModel, extra='forbid'):

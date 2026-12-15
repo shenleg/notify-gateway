@@ -1,6 +1,7 @@
 """通过真实 HTTP、宿主机持久化目录和管理页面核对日志行为。"""
 
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -258,3 +259,33 @@ def test_retention_settings_in_browser(serve, tmp_path):
         page.get_by_role('button', name='操作日志').click()
         expect(page.get_by_text('修改历史留存期限')).to_be_visible()
         browser.close()
+
+
+def test_log_categories_share_filtered_pagination_and_exports(serve, tmp_path):
+    """系统、操作和访问记录统一筛选导出，旧记录也应用当前敏感字段。"""
+    with serve() as client:
+        _login(client, tmp_path)
+        started = datetime.now(UTC).isoformat()
+        for index in range(3):
+            client.get(f'/health/live?token=fictional-query-{index}')
+        for _ in range(2):
+            client.put('/api/admin/settings', json={'gateway_name': '虚构网关'}).raise_for_status()
+        client.put('/api/admin/logs/settings', json={'sensitive_fields': ['actor']}).raise_for_status()
+        for path, filters, count in (
+            ('logs/system', {'level': 'INFO', 'q': '网关启动'}, 1),
+            ('audit', {'action': 'settings', 'q': 'settings'}, 2),
+            ('logs/access', {'method': 'GET', 'q': '/health/live'}, 3),
+        ):
+            endpoint = f'/api/admin/{path}'
+            params = filters | {'page': 1, 'page_size': 1, 'from': started if path == 'logs/access' else '2000-01-01T00:00:00Z'}
+            page = client.get(endpoint, params=params).raise_for_status().json()
+            assert len(page['items']) == 1 and page['has_more'] == (count > 1)
+            result = client.get(endpoint + '/export', params=params).raise_for_status()
+            assert len(result.json()) == count and page['items'][0] in result.json()
+            assert 'fictional-query' not in result.text and 'operator' not in result.text
+            csv_result = client.get(endpoint + '/export', params=params | {'format': 'csv'}).raise_for_status()
+            assert len(csv_result.text.splitlines()) == count + 1
+            assert 'fictional-query' not in csv_result.text and 'operator' not in csv_result.text
+        assert client.get('/api/admin/audit').json()[0]['action'] == 'records.export'
+        client.post('/api/admin/logout').raise_for_status()
+        assert client.get('/api/admin/logs/system/export').status_code == 401

@@ -1,5 +1,6 @@
-// 事件与投递记录共用的精确组合筛选表单和状态文案。
-import { useState } from 'react';
+// 五类记录共用的筛选、分页、自动刷新和脱敏证据控件。
+import { useEffect, useState } from 'react';
+import { api } from './api';
 
 export const deliveryStatus: Record<string, string> = {
   pending: '待发送', sending: '发送中', success: '发送成功', unknown: '结果未知',
@@ -18,31 +19,174 @@ const fields = [
   ['target', '通知目标'], ['trace_id', '追踪 ID'],
 ];
 
-/** 渲染共用筛选表单；提交或清空时把查询串传给 onApply，渲染不发请求。 */
-export function RecordFilters({ onApply }: { onApply: (query: string) => void }) {
+const exactFields = {
+  business: fields,
+  system: [['trace_id', '追踪 ID']],
+  audit: [['actor', '操作人'], ['action', '操作']],
+  access: [['trace_id', '追踪 ID'], ['method', '请求方法'], ['status', 'HTTP 状态']],
+} satisfies Record<string, string[][]>;
+type Kind = keyof typeof exactFields;
+const statusOptions = {
+  business: [['event_outcome', '处理结果', eventOutcome], ['delivery_status', '投递状态', deliveryStatus]],
+  system: [['level', '级别', { INFO: 'INFO', ERROR: 'ERROR' }]],
+  audit: [['success', '操作结果', { '1': '成功', '0': '失败' }]],
+  access: [],
+} as const;
+
+/** 提供按 kind 变化的筛选项；提交时将已应用条件传给 onApply，不直接发请求。 */
+export function RecordFilters({ onApply, kind = 'business' }: { onApply: (query: string) => void; kind?: Kind }) {
   const [values, setValues] = useState<Record<string, string>>({});
   const update = (key: string, value: string) => setValues(previous => ({ ...previous, [key]: value }));
+  function apply(filters: Record<string, string>) {
+    const params = new URLSearchParams();
+    for (const [key, raw] of Object.entries(filters)) {
+      if (!raw.trim()) continue;
+      params.set(key, key === 'from' || key === 'to' ? new Date(raw).toISOString() : raw.trim());
+    }
+    onApply(params.toString());
+  }
+  function recent(hours: number) {
+    const start = new Date(Date.now() - hours * 60 * 60 * 1000);
+    // datetime-local 显示浏览器本地时间；请求统一转换为 UTC。
+    const local = new Date(start.getTime() - start.getTimezoneOffset() * 60 * 1000).toISOString().slice(0, 16);
+    const next = { ...values, from: local, to: '' };
+    setValues(next);
+    apply(next);
+  }
   return <form className="record-filters" onSubmit={event => {
     event.preventDefault();
-    onApply(new URLSearchParams(Object.entries(values).map(([key, value]) => [key, value.trim()])
-      .filter(([, value]) => value)).toString());
+    apply(values);
   }}>
     <div className="record-filter-fields">
-      {fields.map(([key, label]) => <label key={key}>{label}
-        <input value={values[key] ?? ''} onChange={event => update(key, event.target.value)} />
+      {[
+        ['q', '关键词', 'search'], ['from', '开始时间', 'datetime-local'], ['to', '结束时间', 'datetime-local'],
+        ...exactFields[kind].map(([key, label]) => [key, label, 'text']),
+      ].map(([key, label, type]) => <label key={key}>{label}
+        <input type={type} value={values[key] ?? ''} onChange={event => update(key, event.target.value)} />
       </label>)}
-      {([['event_outcome', '处理结果', eventOutcome], ['delivery_status', '投递状态', deliveryStatus]] as const)
-        .map(([key, label, options]) => <label key={key}>{label}
-          <select value={values[key] ?? ''} onChange={event => update(key, event.target.value)}>
-            <option value="">全部</option>
-            {Object.entries(options).filter(([value]) => value !== 'canceled').map(([value, name]) =>
-              <option key={value} value={value}>{name}</option>)}
-          </select>
-        </label>)}
+      {statusOptions[kind].map(([key, label, options]) => <label key={key}>{label}
+        <select value={values[key] ?? ''} onChange={event => update(key, event.target.value)}>
+          <option value="">全部</option>
+          {Object.entries(options).filter(([value]) => value !== 'canceled').map(([value, name]) =>
+            <option key={value} value={value}>{name}</option>)}
+        </select>
+      </label>)}
     </div>
     <div className="record-actions">
       <button>筛选</button>
       <button type="button" className="plain" onClick={() => { setValues({}); onApply(''); }}>清空筛选</button>
+      <button type="button" className="plain" onClick={() => recent(1)}>最近 1 小时</button>
+      <button type="button" className="plain" onClick={() => recent(24)}>最近 24 小时</button>
     </div>
   </form>;
+}
+
+type List<T> = { items: T[]; has_more: boolean };
+const pageSize = 25; // 一页能容纳既有实时排障窗口，不让详情 DOM 随历史增长。
+const refreshInterval = 5000; // 普通记录无需像系统日志一样每秒轮询。
+
+/** 读取 path 对应的脱敏列表；筛选后回到第一页，revision 可触发重读，读取错误通过 error 返回。 */
+export function useRecordList<T>(path: string, { paged = true, live = true, interval = refreshInterval,
+  fixedQuery = '', revision, keepRowsOnRefresh = false }: { paged?: boolean; live?: boolean; interval?: number;
+    fixedQuery?: string; revision?: string | number; keepRowsOnRefresh?: boolean } = {}) {
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [paused, setPaused] = useState(false);
+  const [generation, setGeneration] = useState(0);
+  const filters = fixedQuery || query;
+  const params = new URLSearchParams(filters);
+  if (paged) {
+    params.set('page', String(page));
+    params.set('page_size', String(pageSize));
+  }
+  const url = `${path}?${params}`;
+  const [result, setResult] = useState<{ url: string; generation: number; data: List<T> }>();
+  const [failure, setFailure] = useState<{ url: string; message: string }>();
+  const current = result?.url === url && result.generation === generation ? result.data : undefined;
+  useEffect(() => {
+    let disposed = false;
+    let timer: number;
+    async function load() {
+      try {
+        const entries = await api<List<T> | T[]>(url);
+        if (!disposed) {
+          setResult({ url, generation, data: Array.isArray(entries) ? { items: entries, has_more: false } : entries });
+          setFailure(undefined);
+        }
+      } catch (err) {
+        if (!disposed) setFailure({ url, message: (err as Error).message });
+      }
+      // 串行轮询；翻页后暂停实时追赶，避免新记录推动历史页。
+      if (!disposed && live && !paused && page === 1) timer = window.setTimeout(load, interval);
+    }
+    if (!paused || !current) void load();
+    return () => { disposed = true; window.clearTimeout(timer); };
+    // current 只用于暂停瞬间保留结果，不能因请求成功而重启轮询。
+  }, [url, generation, revision, live, paused, page, interval]);
+  const refresh = () => setGeneration(value => value + 1);
+  return {
+    // 同条件刷新保留已展开的详情；切换筛选或页码时不显示上一份结果。
+    rows: keepRowsOnRefresh && result?.url === url ? result.data.items : current?.items,
+    hasMore: !!current?.has_more, error: failure?.url === url ? failure.message : '',
+    keyword: params.get('q') ?? '', query: filters, path, page, setPage, paused, setPaused, refresh, generation,
+    apply: (value: string) => { setQuery(value); setPage(1); refresh(); },
+  };
+}
+
+type Controls = Pick<ReturnType<typeof useRecordList>, 'path' | 'query' | 'page' | 'setPage' | 'hasMore' | 'paused' | 'setPaused'>;
+
+/** 显示 list 的分页、刷新开关和完整筛选导出链接；系统滚动可保留专属文案。 */
+export function RecordControls({ list, system = false }: { list: Controls; system?: boolean }) {
+  return <div className="record-actions record-controls">
+    <button type="button" className="plain" disabled={list.page === 1} onClick={() => list.setPage(list.page - 1)}>上一页</button>
+    <span>第 {list.page} 页</span>
+    <button type="button" className="plain" disabled={!list.hasMore} onClick={() => list.setPage(list.page + 1)}>下一页</button>
+    <button type="button" className="plain" onClick={() => list.setPaused(!list.paused)}>
+      {list.paused ? (system ? '恢复滚动' : '恢复自动刷新') : (system ? '暂停滚动' : '暂停自动刷新')}
+    </button>
+    {['csv', 'json'].map(format => {
+      const params = new URLSearchParams(list.query);
+      params.set('format', format);
+      return <a key={format} href={`/api/${list.path}/export?${params}`} download>导出 {format.toUpperCase()}</a>;
+    })}
+  </div>;
+}
+
+/** 按关键词标记 text 中的字面匹配；不解析 HTML，空关键词原样返回。 */
+export function Highlight({ text, keyword }: { text?: string | null; keyword: string }) {
+  if (!text || !keyword) return <>{text}</>;
+  const literal = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return <>{text.split(new RegExp(`(${literal})`, 'iu')).map((part, index) =>
+    index % 2 ? <mark key={index}>{part}</mark> : part)}</>;
+}
+
+/** 以折叠 JSON 显示服务器已脱敏的 record；复制失败时提示手动复制。 */
+export function RecordJson({ record, keyword }: { record: unknown; keyword: string }) {
+  const [open, setOpen] = useState(false);
+  const [feedback, setFeedback] = useState('');
+  const text = open ? JSON.stringify(record, null, 2) : '';
+  async function copy() {
+    try {
+      if (navigator.clipboard) await navigator.clipboard.writeText(text);
+      else {
+        // 内网直连 HTTP 可能没有 Clipboard API，用可选中的临时控件兼容。
+        const input = document.createElement('textarea');
+        input.value = text;
+        input.style.position = 'fixed';
+        input.style.opacity = '0';
+        document.body.append(input);
+        try {
+          input.select();
+          if (!document.execCommand('copy')) throw new Error();
+        } finally { input.remove(); }
+      }
+      setFeedback('已复制');
+    } catch { setFeedback('无法访问剪贴板，请选中 JSON 手动复制'); }
+  }
+  return <details className="record-json" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>记录 JSON</summary>
+    {open && <><button type="button" className="plain" onClick={() => void copy()}>复制 JSON</button>
+    {feedback && <span role="status">{feedback}</span>}
+    <pre><Highlight text={text} keyword={keyword} /></pre></>}
+  </details>;
 }

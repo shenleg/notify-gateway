@@ -65,6 +65,7 @@ def _prune(db: sqlite3.Connection, cutoff: str) -> tuple[int, ...]:
           )''', (cutoff,) * 4).rowcount
     if expired:
         events.preserve_receipts(db)
+        db.execute('DELETE FROM event_replays WHERE trace_id IN (SELECT trace_id FROM expired_traces)')
     # 选集与所有删除在同一写事务内，避免认领或补发夹在判断与删除之间。
     deliveries = '''SELECT d.delivery_id FROM deliveries d JOIN notifications n USING (notification_id)
                     WHERE n.trace_id IN (SELECT trace_id FROM expired_traces)'''
