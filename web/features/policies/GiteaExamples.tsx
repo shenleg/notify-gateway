@@ -1,5 +1,6 @@
 // 从消息模板库选择示例，填入尚未保存的通用路由规则。
-export type RuleTemplate = { id: string; name: string; event_type?: string; target_field?: string; channel_type?: string };
+import type { RuleTemplate } from './ruleTypes';
+
 type Example = RuleTemplate & { event_type: string };
 
 /** 返回示例选择器；templates 提供可选示例，add 将选中的示例填入规则草稿，不发请求。 */

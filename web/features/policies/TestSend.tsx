@@ -1,13 +1,12 @@
 // 在规则模拟和模板预览中提供独立、初始为空的测试目标选择。
 import { useState } from 'react';
-import { api } from '../../shared/api/api';
 import { Button } from '../../shared/ui/controls';
+import type { Instance } from './ruleTypes';
 
-type Instance = { id: string; name: string; type: string; enabled: boolean; url?: string };
 type Result = { status: string; detail: string };
 
-/** 让管理员从 instances 显式选择目标，再向 path 提交内容 payload；失败原地显示，不抛出请求错误。 */
-export function TestSend({ instances, path, payload }: { instances: Instance[]; path: string; payload: object }) {
+/** 渲染 instances 中可用的测试目标，显式选择后调用 send 并显示结果；发送失败原地显示。 */
+export function TestSend({ instances, send }: { instances: Instance[]; send: (target: string) => Promise<Result> }) {
   const [target, setTarget] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result>();
@@ -17,7 +16,7 @@ export function TestSend({ instances, path, payload }: { instances: Instance[]; 
     if (!target || busy) return;
     setBusy(true);
     setResult(undefined);
-    try { setResult(await api<Result>(path, 'POST', { ...payload, target_channel_id: target })); }
+    try { setResult(await send(target)); }
     catch (err) { setResult({ status: 'failed', detail: (err as Error).message }); }
     finally { setBusy(false); }
   }}>

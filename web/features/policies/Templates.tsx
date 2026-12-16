@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/api';
 import { TestSend } from './TestSend';
+import type { History, Instance } from './ruleTypes';
 import { Button, Loading } from '../../shared/ui/controls';
 
 const channels = { webhook: 'Webhook', smtp: '邮件', lan: '内网通' };
@@ -9,10 +10,8 @@ type Channel = keyof typeof channels;
 const kinds = Object.keys(channels) as Channel[];
 type Draft = { body: string; overrides?: Partial<Record<Channel, string>>; subject?: string };
 type Template = Draft & { id: string; name: string; builtin: boolean };
-type History = { trace_id: string; type: string; repository?: string; received_at: string };
 type Preview = { messages: Record<Channel, { body: string; subject?: string }> };
 type Fields = Record<string, unknown>;
-type Instance = { id: string; name: string; type: string; enabled: boolean; url?: string };
 const path = 'admin/templates';
 
 function variables(value: unknown, prefix = ''): [string, string][] {
@@ -75,8 +74,10 @@ function PreviewPane({ draft, sample, changeSample, samples, history, library, i
         <div>{messages[kind].body}</div>
       </div>)}
     </div>
-    {messages && <TestSend instances={instances} path={`${path}/test`}
-      payload={{ draft, ...(example ? { sample } : { trace_id: sample }) }} />}
+    {messages && <TestSend instances={instances}
+      send={target => api(`${path}/test`, 'POST', {
+        draft, ...(example ? { sample } : { trace_id: sample }), target_channel_id: target,
+      })} />}
     <details open><summary>可用字段</summary>
       {historyError && <p role="alert">{historyError}</p>}
       {fields && <dl>{variables(fields).map(([key, value]) => <div key={key}>

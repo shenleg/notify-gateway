@@ -45,9 +45,17 @@ def test_simulation_does_not_claim_event_or_save_rules(serve, tmp_path):
             assert first['address'] == second['address'] == url
             assert first['message'] == 'alice 向 lab/game 的 main 分支推送了代码\n修复启动'
             assert second['message'] == 'gitea.push · alice · ***'
-        for bad in ({}, {'event': event, 'trace_id': trace}, {'event': []}, {'trace_id': 'unknown'},
-                    {'event': event, 'rules': [draft[0] | {'conditions': {'invalid': 'value'}}]}):
-            assert client.post(_SIMULATE, json={'rules': draft} | bad).status_code in (404, 422)
+        for bad, status, detail in (
+            ({}, 422, '请选择一个历史事件或粘贴事件 JSON'),
+            ({'event': event, 'trace_id': trace}, 422, '请选择一个历史事件或粘贴事件 JSON'),
+            ({'event': []}, 422, '请检查输入格式和长度'),
+            ({'trace_id': 'unknown'}, 404, '历史事件不存在'),
+            ({'event': event | {'source_id': 'unknown'}}, 422, '事件 JSON 中的事件源不存在'),
+            ({'event': event, 'rules': [draft[0] | {'conditions': {'invalid': 'value'}}]},
+             422, '[0].conditions：请填写 field、op、value 或逻辑组合'),
+        ):
+            response = client.post(_SIMULATE, json={'rules': draft} | bad)
+            assert (response.status_code, response.json()['detail']) == (status, detail)
         assert _records(client) == [historical]
         assert (tmp_path / 'config/gateway.yaml').read_bytes() == config
         assert client.get('/api/admin/audit').json()[0]['action'] == 'rules.simulate'
@@ -74,6 +82,10 @@ def test_preview_sends_only_to_explicit_test_channel(serve, tmp_path):
         trace = _push(client, binding['source_id'], payload=_MAIN).raise_for_status().json()['trace_id']
         original = _records(client)
         rule_form = {'rules': [_rule(binding)], 'trace_id': trace, 'task_index': 0}
+        # 索引等于任务数；即使目标有效，也不能触发发送。
+        out_of_range = client.post(_RULES + '/test', json=rule_form | {'task_index': 1, 'target_channel_id': test_id})
+        assert (out_of_range.status_code, out_of_range.json()['detail']) == (422, '没有可测试的消息，请重新模拟')
+        assert not first and not second
         template_form = {'draft': {'body': '调试 {{ actor }}', 'overrides': {'webhook': '测试副本 {{ branch }}'}},
                          'trace_id': trace}
         for endpoint, form, message, action in [
@@ -101,7 +113,7 @@ def test_preview_sends_only_to_explicit_test_channel(serve, tmp_path):
 
 
 def test_preview_editors_in_browser(serve, tmp_path):
-    """在两处编辑器预览未保存内容，只有主动选择测试目标后才发送到受控端点。"""
+    """核对两处预览的显式目标，并验证改动规则草稿会使旧预览失效。"""
     with _receiver() as (formal, first), _receiver() as (test, second), serve() as client, sync_playwright() as playwright:
         _login(client, tmp_path)
         binding = _bind(client, formal)
@@ -133,6 +145,24 @@ def test_preview_editors_in_browser(serve, tmp_path):
         send.click()
         expect(page.get_by_text('测试发送成功')).to_be_visible()
         assert not first and len(second) == 1 and '修复启动' in second[-1][2]['message']
+        # 目标已选过，编辑后必须撤下旧结果，不能继续发送旧草稿。
+        page.get_by_label('规则标识').fill('edited-after-preview')
+        expect(result).to_have_count(0)
+        expect(send).to_have_count(0)
+        assert not first and len(second) == 1
+        # 先扣住本应生成结果的请求，确保推送草稿修改发生在响应返回之前。
+        pending = []
+        page.route(f'**{_SIMULATE}', pending.append, times=1)
+        simulate = page.get_by_role('button', name='模拟规则')
+        simulate.click()
+        expect(simulate).to_have_attribute('aria-busy', 'true')
+        page.get_by_label('分支名称').fill('release')
+        with page.expect_response(lambda response: response.url.endswith(_SIMULATE)) as completed:
+            pending[0].continue_()
+        assert completed.value.json()['tasks']
+        expect(simulate).to_be_enabled()
+        expect(result).to_have_count(0)
+        expect(send).to_have_count(0)
         page.get_by_label('模拟数据').select_option('paste')
         expect(send).to_have_count(0)
         pasted = {key: original[0][key] for key in ('source_id', 'type', 'event_id', 'actor', 'repository', 'branch', 'data')}

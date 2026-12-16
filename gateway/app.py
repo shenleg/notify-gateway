@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from gateway.delivery import channels, deliveries, external_channels, nwt_admin, resend
 from gateway.ingress import sources
-from gateway.policy import notification_controls, people, rules, targets, templates
+from gateway.policy import notification_controls, people, rule_routes, rule_schema, targets, templates
 from gateway.processing import events, replay, worker
 from gateway.records import logs, overview, retention, trace
 from gateway.runtime import auth, config, development
@@ -45,8 +45,8 @@ def create_app() -> FastAPI:
     store.register_config('templates', templates.validate_config)
     store.register_config('people', people.validate_config)
     store.register_config('group_chats', targets.validate_group_chats)
-    store.register_config('push_rule', rules.PushRule.model_validate)
-    store.register_config('rules', rules.validate_config)
+    store.register_config('push_rule', rule_schema.PushRule.model_validate)
+    store.register_config('rules', rule_schema.validate_config)
     store.register_config('retry_policy', deliveries.RetryPolicy.model_validate)
     store.register_config('sensitive_fields', logs.validate_config)
     store.register_config('retention_days', retention.validate_config)
@@ -58,7 +58,7 @@ def create_app() -> FastAPI:
     store.register_config_check(lambda value, db: sources.check_secrets(value, db, app.state.source_adapters))
     store.register_config_check(channels.check_tokens)
     store.register_config_check(nwt_admin.check_tokens)
-    store.register_config_check(rules.check_bindings)
+    store.register_config_check(rule_schema.check_bindings)
     store.register_config_check(people.check_accounts)
 
     @app.exception_handler(ConfigError)
@@ -115,7 +115,7 @@ def create_app() -> FastAPI:
     admin.include_router(templates.admin)
     admin.include_router(people.admin)
     admin.include_router(targets.admin)
-    admin.include_router(rules.admin)
+    admin.include_router(rule_routes.admin)
     with store.transaction() as db:
         sources.initialize(db)
         events.initialize(db)
