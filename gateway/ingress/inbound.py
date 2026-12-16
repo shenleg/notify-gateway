@@ -15,12 +15,16 @@ from gateway.adapter_sdk import API_VERSION, Adapter, InvalidField, SourceEvent,
 _Path = Annotated[str, Field(pattern=r'^[\w-]+(\.[\w-]+){0,31}$')]
 
 
-def _read(payload, path, *, scalar=False):
+def _read(payload, path, *, scalar=False, string_array=False):
     value = payload
     for key in path.split('.'):
         if not isinstance(value, dict) or key not in value:
             raise InvalidField(path)
         value = value[key]
+    if string_array and isinstance(value, list):
+        if not all(isinstance(item, str) and item.strip() for item in value):
+            raise InvalidField(path)
+        return value
     if scalar and isinstance(value, (bool, int, float)):
         # 非有限值不能写入标准 JSON，也不能通过 string 转换悄悄变成合法业务字段。
         if isinstance(value, float) and not isfinite(value):
@@ -36,7 +40,9 @@ class _FromPath(BaseModel, extra='forbid'):
     transform: Literal['trim', 'lower', 'upper', 'string'] | None = None
 
     def extract(self, payload):
-        value = _read(payload, self.path, scalar=self.transform in (None, 'string'))
+        # 只在业务字段原样映射时允许数组，避免把数组误当成单个账号或公共字段。
+        value = _read(payload, self.path, scalar=self.transform in (None, 'string'),
+                      string_array=self.transform is None)
         if self.transform == 'string':
             return str(value)
         if self.transform:

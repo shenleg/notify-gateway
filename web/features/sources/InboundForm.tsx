@@ -55,7 +55,8 @@ export function InboundForm({ initial, auth, busy, save }: Props) {
       defaultValue={JSON.stringify(mapping.types, null, 2)} /></label>
     <label className="wide">业务字段映射（JSON）<textarea name="fields" required rows={10}
       defaultValue={JSON.stringify(mapping.fields, null, 2)} /></label>
-    <p>路径用点分隔。业务标识须在重投时保持不变。业务字段可在 path 旁添加 transform（trim、upper、lower、string），或使用 <code>{'{"constant":"qa"}'}</code>。</p>
+    <p>路径用点分隔。业务标识须在重投时保持不变。字符串数组可直接映射，例如 <code>{'{"recipients":{"path":"to_users"}}'}</code>，用于动态人员投递。</p>
+    <p>标量业务字段可在 path 旁添加 transform（trim、upper、lower、string），或使用 <code>{'{"constant":"qa"}'}</code>。</p>
     <Button busy={busy}>{initial ? '保存映射' : '创建入站实例'}</Button>
     {error && <span role="alert">{error}</span>}
     {saved && <span role="status" className="success">{initial ? '映射已保存' : '实例已创建，请按需启用'}</span>}

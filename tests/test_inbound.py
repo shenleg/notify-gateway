@@ -12,6 +12,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from test_channels import _create as _channel, _receiver
 from test_delivery import _wait_task
+from test_nwt import _add as _nwt_channel, _native, _settled, _user_ack
 from test_sources import _ACCOUNT, _SOURCES, _login, _records
 
 
@@ -100,6 +101,57 @@ def test_mapped_fields_route_distinct_changes(serve, tmp_path):
         assert {row['event_id']: (row['status'], row['duplicates']) for row in _records(client)} == {
             'change-42': ('matched', 1), 'change-43': ('matched', 0),
         }
+
+
+def test_mapped_account_array_delivers_to_multiple_people(serve, tmp_path):
+    """同一事件按数组逐人投递，每人只收到一份；空数组接收成功但不投递。"""
+    with _native(lambda method, path: (200, _user_ack())) as (url, received), serve() as client:
+        _login(client, tmp_path)
+        mapping = _MAPPING | {'fields': {'recipients': {'path': 'to_users'}}}
+        source = client.post(_SOURCES, json=_NEW | {'mapping': mapping}).raise_for_status().json()['id']
+        channel = _nwt_channel(client, url, enabled=True)
+        for name, account, address in [('张三', 'zhangsan', 'lan-001'), ('李四', 'lisi', 'lan-002')]:
+            client.post('/api/admin/people', json={'name': name, 'lan_account': address,
+                'accounts': [{'source_id': source, 'account': account}]}).raise_for_status()
+        client.put('/api/admin/rules', json=[{
+            'id': 'notify-recipients', 'enabled': True, 'source_id': source, 'event_type': 'build.failed',
+            'channel_ids': [channel], 'targets': [{'kind': 'dynamic_person', 'field': 'data.recipients'}],
+        }]).raise_for_status()
+
+        accounts = ['zhangsan', 'lisi', 'zhangsan']
+        first = _report(client, source, to_users=accounts)
+        assert first.status_code == 202, first.text
+        trace = first.json()['trace_id']
+        tasks = _settled(client, trace, 2)
+        assert {(task['target_id'], task['status']) for task in tasks} == {
+            ('lan-001', 'transport_acknowledged'), ('lan-002', 'transport_acknowledged'),
+        }
+        assert sorted((path, body['user_id']) for _, path, _, body in received) == [
+            ('/send/user', 'lan-001'), ('/send/user', 'lan-002'),
+        ]
+
+        empty = _report(client, source, change_id='change-43', to_users=[]).raise_for_status().json()
+        records = {event['trace_id']: event for event in _records(client)}
+        assert records[trace]['data'] == {'recipients': accounts}
+        assert records[empty['trace_id']]['data'] == {'recipients': []}
+        assert not client.get('/api/admin/deliveries', params={'trace_id': empty['trace_id']}).raise_for_status().json()
+
+
+def test_reject_invalid_mapped_arrays(serve, tmp_path):
+    """业务数组只接收非空字符串，不改变公共字段和已有标量转换的约束。"""
+    with serve() as client:
+        _login(client, tmp_path)
+        mapping = _MAPPING | {'fields': _MAPPING['fields'] | {'recipients': {'path': 'to_users'}}}
+        source = client.post(_SOURCES, json=_NEW | {'mapping': mapping}).raise_for_status().json()['id']
+        for invalid in (['zhangsan', 42], ['zhangsan', {'login': 'lisi'}], [['zhangsan']], [' '], None):
+            response = _report(client, source, to_users=invalid)
+            assert response.status_code == 422 and 'to_users' in response.text
+        for path in ('change_id', 'operator', 'occurred_at', 'action'):
+            response = _report(client, source, to_users=[], **{path: [_SAMPLE[path]]})
+            assert response.status_code == 422 and path in response.text
+        response = _report(client, source, to_users=[], build=_SAMPLE['build'] | {'name': ['client']})
+        assert response.status_code == 422 and 'build.name' in response.text
+        assert not _records(client)
 
 
 def test_mapped_fields_as_template_variables(serve, tmp_path):
@@ -200,7 +252,7 @@ def test_authentication_and_field_errors(serve, tmp_path):
 
 
 def test_browser_mapping_and_tracking(serve, tmp_path):
-    """窄屏按构建示例建实例，编辑字段并启用，确认配置与处理结果、审计和凭据分离。"""
+    """窄屏配置入站字段映射，验证账号数组保存后可在事件记录中查看。"""
     with serve() as client, sync_playwright() as playwright:
         _login(client, tmp_path)
         browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
@@ -226,7 +278,8 @@ def test_browser_mapping_and_tracking(serve, tmp_path):
         expect(card.get_by_label('认证凭据')).to_have_value('')
         expect(card.get_by_label('业务标识路径')).to_have_value('meta.change')
         card.get_by_label('业务标识路径').fill('change_id')
-        card.get_by_label('业务字段映射').fill(json.dumps(_MAPPING['fields']))
+        mapping = _MAPPING | {'fields': _MAPPING['fields'] | {'recipients': {'path': 'to_users'}}}
+        card.get_by_label('业务字段映射').fill(json.dumps(mapping['fields']))
         card.get_by_role('button', name='保存映射').click()
         expect(card.get_by_text('映射已保存')).to_be_visible()
         card.get_by_role('button', name='启用').click()
@@ -234,14 +287,18 @@ def test_browser_mapping_and_tracking(serve, tmp_path):
         expect(card).to_contain_text('data.build.owner')
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         [source] = yaml.safe_load((tmp_path / 'config/gateway.yaml').read_text())['sources']
-        assert source['mapping'] == _MAPPING and source['settings'] == {'auth': 'bearer'}
+        assert source['mapping'] == mapping and source['settings'] == {'auth': 'bearer'}
         audit = client.get('/api/admin/audit').json()
         assert {'source.create', 'source.update', 'source.enable'} <= {row['action'] for row in audit}
         assert _KEY not in str(audit) + str(source) + page.content()
-        receipt = _report(client, source['id']).raise_for_status().json()
+        receipt = _report(client, source['id'], to_users=['zhangsan', 'lisi']).raise_for_status().json()
         _records(client)
         page.get_by_role('link', name='事件记录', exact=True).click()
         page.get_by_text('查看详情').click(timeout=4000)
         for text in ('alice', 'bob', 'build.failed', 'CLIENT', receipt['trace_id']):
             expect(page.get_by_text(text).first).to_be_visible()
+        parsed = page.locator('dl pre').filter(has_text='"recipients"')
+        expect(parsed).to_be_visible()
+        expect(parsed).to_contain_text('"zhangsan"')
+        expect(parsed).to_contain_text('"lisi"')
         browser.close()
