@@ -6,7 +6,7 @@ import { useRuleSimulation } from './useRuleSimulation';
 
 /** 用 readDraft 取得未保存表单和 revision 比对预览时效；展示 history 与 channels，错误原地显示。 */
 export function RuleSimulation({ channels, history, readDraft, revision }: {
-  channels: Instance[]; history: History[]; readDraft: () => SimulationDraft; revision: readonly [object, object];
+  channels: Instance[]; history: History[]; readDraft: () => SimulationDraft; revision: object;
 }) {
   const { sample, eventText, taskIndex, current, busy, error, changeSample, changeEventText, selectTask, simulate } =
     useRuleSimulation(readDraft, revision);
@@ -22,7 +22,7 @@ export function RuleSimulation({ channels, history, readDraft, revision }: {
         </option>)}
       </select></label>
       {sample === 'paste' && <label>事件 JSON<textarea rows={5} required spellCheck={false} value={eventText}
-        placeholder={'{"source_id":"事件源实例 ID","event_id":"demo-1","type":"gitea.push","data":{}}'}
+        placeholder={'{"source_id":"事件源实例 ID","event_id":"demo-1","type":"build.failed","data":{}}'}
         onChange={e => changeEventText(e.target.value)} /></label>}
       <Button busy={busy} disabled={!sample}>模拟规则</Button>
     </form>

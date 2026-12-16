@@ -16,10 +16,11 @@ from .config_schema import ConfigError, Schema, parse_yaml
 
 
 class Store:
-    """在 home 初始化运行目录并提供事务入口；权限或存储不可用时阻止服务启动。"""
+    """管理 home 下的持久化数据；migrate_config 可在校验前升级旧格式，失败时阻止不兼容的配置生效。"""
 
-    def __init__(self, home: Path):
+    def __init__(self, home: Path, *, migrate_config: Callable[[dict], dict] | None = None):
         self.home = home
+        self._migrate_config = migrate_config
         for name in ('config', 'credentials', 'data', 'logs'):
             (home / name).mkdir(mode=0o700, parents=True, exist_ok=True)
         self.config_path = home / 'config/gateway.yaml'
@@ -121,19 +122,26 @@ class Store:
         except OSError:
             return ()
 
+    def _normalize(self, config):
+        return self._migrate_config(config) if self._migrate_config else config
+
     def _reload(self, db):
         previous = self.current_version(db)
+        saved = parse_yaml(previous['yaml']) if previous else None
         try:
             config = parse_yaml(self.config_path.read_text())
-            self._schema.validate(config, db, yaml.safe_load(previous['yaml']) if previous else None)
+            normalized = self._normalize(config)
+            self._schema.validate(normalized, db, saved)
+            text = yaml.safe_dump(normalized, allow_unicode=True, sort_keys=False)
+            if normalized is not config:
+                self._replace_file(text)
         except ConfigError as exc:
             self.config_error = str(exc)
         except (OSError, UnicodeError):
-            self.config_error = '无法读取 config/gateway.yaml，请检查文件和 UTF-8 编码'
+            self.config_error = '无法读取或迁移 config/gateway.yaml，请检查文件权限和 UTF-8 编码'
         else:
             self.config_error = None
-            self.sensitive_fields[:] = config.get('sensitive_fields', [])
-            text = yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
+            self.sensitive_fields[:] = normalized.get('sensitive_fields', [])
             if not previous or previous['yaml'] != text:
                 self._snapshot(db, text)
                 if previous:
@@ -141,7 +149,12 @@ class Store:
             return
         if not previous:
             raise RuntimeError(self.config_error)
-        self.sensitive_fields[:] = yaml.safe_load(previous['yaml']).get('sensitive_fields', [])
+        # 外部文件可能在启动前就损坏；升级旧快照，但不能覆盖需要管理员修复的文件。
+        normalized = self._normalize(saved)
+        if normalized is not saved:
+            self._schema.validate(normalized, db, saved)
+            self._snapshot(db, yaml.safe_dump(normalized, allow_unicode=True, sort_keys=False))
+        self.sensitive_fields[:] = normalized.get('sensitive_fields', [])
         self.audit(db, '宿主机', 'config.reload', False)
 
     @staticmethod
@@ -149,17 +162,21 @@ class Store:
         db.execute('INSERT INTO config_versions(time, yaml) VALUES (?, ?)',
                    (datetime.now(UTC).isoformat(), text))
 
+    def _replace_file(self, text):
+        pending = self.config_path.with_suffix('.pending')
+        pending.write_text(text)
+        pending.replace(self.config_path)
+
     def write_config(self, config: dict) -> None:
-        """在调用方写事务中原子替换完整配置；序列化或落盘失败抛出并保留原文件。"""
+        """升级旧格式、校验配置并原子替换文件；须在写事务中调用，失败时透传异常。"""
         # 所有表单在获得同一把写锁后才读配置，避免并发更新覆盖其他分区。
         db = self._db.get()
         previous = self.current_version(db)
+        config = self._normalize(config)
         self._schema.validate(config, db, yaml.safe_load(previous['yaml']) if previous else None)
-        pending = self.config_path.with_suffix('.pending')
         text = yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
-        self._snapshot(self._db.get(), text)
-        pending.write_text(text)
-        pending.replace(self.config_path)
+        self._snapshot(db, text)
+        self._replace_file(text)
         self.config_error = None
         self.sensitive_fields[:] = config.get('sensitive_fields', [])
 

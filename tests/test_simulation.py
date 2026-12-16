@@ -150,13 +150,13 @@ def test_preview_editors_in_browser(serve, tmp_path):
         expect(result).to_have_count(0)
         expect(send).to_have_count(0)
         assert not first and len(second) == 1
-        # 先扣住本应生成结果的请求，确保推送草稿修改发生在响应返回之前。
+        # 扣住请求，在响应前编辑同一条路由的条件，确保旧结果不能重新出现。
         pending = []
         page.route(f'**{_SIMULATE}', pending.append, times=1)
         simulate = page.get_by_role('button', name='模拟规则')
         simulate.click()
         expect(simulate).to_have_attribute('aria-busy', 'true')
-        page.get_by_label('分支名称').fill('release')
+        page.get_by_label('组合条件（JSON）').fill('{"field":"branch","op":"eq","value":"main"}')
         with page.expect_response(lambda response: response.url.endswith(_SIMULATE)) as completed:
             pending[0].continue_()
         assert completed.value.json()['tasks']

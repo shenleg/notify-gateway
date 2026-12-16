@@ -12,7 +12,7 @@ import yaml
 from playwright.sync_api import expect, sync_playwright
 
 from test_channels import CHANNELS, _create as _channel, _receiver
-from test_delivery import _MAIN, _RULE, _bind, _wait_task
+from test_delivery import _MAIN, _bind, _save_push, _wait_task
 from test_sources import _ACCOUNT, _login, _push
 
 _POLICY = '/api/admin/retry-policy'
@@ -48,7 +48,7 @@ def _send(client, home, url, intervals):
     _login(client, home)
     client.put(_POLICY, json={'intervals_seconds': intervals}).raise_for_status()
     rule = _bind(client, url)
-    client.put(_RULE, json=rule).raise_for_status()
+    _save_push(client, rule).raise_for_status()
     trace = _push(client, rule['source_id'], payload=_MAIN).raise_for_status().json()['trace_id']
     return rule, trace
 
@@ -64,7 +64,7 @@ def test_retry_original_task_with_rotated_token(serve, tmp_path):
         client.put(f"{CHANNELS}/{rule['channel_id']}", json={
             'type': 'webhook', 'url': url, 'name': '研发', 'enabled': True,
             'auth': 'bearer', 'token': 'fake-rotated'}).raise_for_status()
-        client.put(_RULE, json=rule | {'channel_id': _channel(client, new)}).raise_for_status()
+        _save_push(client, rule | {'channel_id': _channel(client, new)}).raise_for_status()
         code = 202
         # 另一成功任务应立即处理，不能阻塞在退避等待中，也不应一并重发。
         later = _push(client, rule['source_id'], payload=_MAIN | {'after': 'c' * 40}).json()['trace_id']
@@ -326,7 +326,7 @@ def test_retry_policy_and_unknown_in_browser(serve, tmp_path):
     with _receiver(None) as (url, received), serve() as client, sync_playwright() as playwright:
         _login(client, tmp_path)
         rule = _bind(client, url)
-        client.put(_RULE, json=rule).raise_for_status()
+        _save_push(client, rule).raise_for_status()
         browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
         page = browser.new_page(viewport={'width': 390, 'height': 844})
         page.goto(str(client.base_url))

@@ -32,6 +32,7 @@ import pytest
 import yaml
 
 from test_channels import _create as _webhook_channel, _receiver
+from test_delivery import _push_route
 from test_smtp import _form, _mailbox
 from test_sources import _create, _login, _records
 
@@ -165,7 +166,6 @@ def _run_cases(api, alice, bob, carol, repo, env, home, gateway, source,
         assert response.is_redirect, response.status_code
 
     rules_path = '/api/admin/rules'
-    push_path = rules_path + '/push'
     web = _webhook_channel(gateway, out_url)
     smtp = gateway.post('/api/admin/channels', json=_form(smtp_port)).raise_for_status().json()['id']
     for name, _ in (alice, bob, carol):
@@ -193,10 +193,9 @@ def _run_cases(api, alice, bob, carol, repo, env, home, gateway, source,
         rules.append(rule)
     assert len(rules) == len(kinds)
     assert gateway.get(rules_path).raise_for_status().json() == []
-    assert not gateway.get(push_path).raise_for_status().json()['enabled']
-    gateway.put(rules_path, json=rules).raise_for_status()
-    push = dict(enabled=False, source_id=source, channel_id=web, repository='alice/probe', branch='main')
-    gateway.put(push_path, json=push).raise_for_status()
+    push = _push_route(dict(enabled=False, source_id=source, channel_id=web,
+                            repository='alice/probe', branch='main'))
+    gateway.put(rules_path, json=[push, *rules]).raise_for_status()
 
     seen = set()
     samples = []
@@ -265,13 +264,12 @@ def _run_cases(api, alice, bob, carol, repo, env, home, gateway, source,
     git('push', '-q', 'origin', 'main')
     take('disabled-main', 'push')
     assert records('push', 1)[0]['status'] == 'unmatched' and not out and not mail
-    gateway.put(push_path, json=push | {'enabled': True}).raise_for_status()
-    enabled = [rule | {'enabled': True} for rule in rules]
+    enabled = [rule | {'enabled': True} for rule in [push, *rules]]
     gateway.put(rules_path, json=enabled).raise_for_status()
     config = (home / 'config/gateway.yaml').read_text()
     assert yaml.safe_load(config)['rules'] == gateway.get(rules_path).raise_for_status().json()
     audit = gateway.get('/api/admin/audit').raise_for_status()
-    assert [row['action'] for row in audit.json()[:2]] == ['rules.update', 'rule.enable']
+    assert [row['action'] for row in audit.json()[:2]] == ['rules.update', 'rules.update']
     assert secret not in config + audit.text
 
     for n in (2, 3):

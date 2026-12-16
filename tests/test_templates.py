@@ -8,7 +8,7 @@ from playwright.sync_api import expect, sync_playwright
 from gateway.policy.templates import render_message
 
 from test_channels import _receiver
-from test_delivery import _MAIN, _RULE, _bind, _wait_task
+from test_delivery import _MAIN, _RULES, _bind, _push_route, _save_push, _wait_task
 from test_sources import _ACCOUNT, _SECRET, _login, _push, _records
 
 
@@ -159,10 +159,10 @@ def test_history_and_delivery(serve, tmp_path):
         draft = {'body': '{{ repository }}', 'overrides': {
             'webhook': '{% for c in data.commits %}{{ c.message }}；{% endfor %}'}}
         template = client.post(_LIBRARY, json=draft | {'name': '变更清单'}).raise_for_status().json()
-        assert client.put(_RULE, json=form | {'template_id': 'no-such-id'}).status_code == 422
+        assert _save_push(client, form | {'template_id': 'no-such-id'}).status_code == 422
         bound = form | {'template_id': template['id']}
-        client.put(_RULE, json=bound).raise_for_status()
-        assert client.get(_RULE).json() == bound
+        _save_push(client, bound).raise_for_status()
+        assert client.get(_RULES).raise_for_status().json() == [_push_route(bound)]
         payload = _MAIN | {'commits': [{'message': '{{ actor }}', 'secret': 'private-test'}, {'message': '修复启动'}]}
         trace = _push(client, form['source_id'], payload=payload).raise_for_status().json()['trace_id']
         task = _wait_task(client, trace, 'success')
@@ -182,7 +182,7 @@ def test_history_and_delivery(serve, tmp_path):
         # 在原地址绑定第二份模板；之前的任务和历史预览不因规则改绑而被改写。
         alternate = {'body': '仓库 {{ repository }}', 'overrides': {'webhook': '待检查 {{ branch }}'}}
         second = client.post(_LIBRARY, json=alternate | {'name': '运维提醒'}).raise_for_status().json()
-        client.put(_RULE, json=form | {'template_id': second['id']}).raise_for_status()
+        _save_push(client, form | {'template_id': second['id']}).raise_for_status()
         preview = client.post(_LIBRARY + '/preview', json={'trace_id': trace, 'draft': alternate}).raise_for_status().json()
         assert preview['messages']['webhook']['body'] == '待检查 main'
         assert client.get('/api/admin/deliveries').json() == [task] and len(received) == 1
@@ -199,7 +199,7 @@ def test_missing_field_isolated(serve, tmp_path):
         form = _bind(client, url)
         draft = {'body': '更新\n  {{ data.head_commit.message }}'}
         template = client.post(_LIBRARY, json=draft | {'name': '提交'}).raise_for_status().json()
-        client.put(_RULE, json=form | {'template_id': template['id']}).raise_for_status()
+        _save_push(client, form | {'template_id': template['id']}).raise_for_status()
         payload = _MAIN | {'head_commit': None, 'after': 'f' * 40}
         trace = _push(client, form['source_id'], payload=payload).raise_for_status().json()['trace_id']
         preview = client.post(_LIBRARY + '/preview', json={'draft': draft, 'trace_id': trace})
@@ -220,7 +220,7 @@ def test_editor_and_binding(serve, tmp_path):
         client.put('/api/admin/logs/settings', json={'sensitive_fields': ['event_id']}).raise_for_status()
         payload = _MAIN | {'sender': {'login': 'bob'}}
         trace = _push(client, form['source_id'], payload=payload).raise_for_status().json()['trace_id']
-        client.put(_RULE, json=form | {'enabled': False}).raise_for_status()
+        _save_push(client, form | {'enabled': False}).raise_for_status()
         browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
         page = browser.new_page(viewport={'width': 390, 'height': 844})
         page.goto(str(client.base_url))
@@ -258,10 +258,13 @@ def test_editor_and_binding(serve, tmp_path):
         assert not received
         [copy] = yaml.safe_load((tmp_path / 'config/gateway.yaml').read_text())['templates']
         page.get_by_role('link', name='通知规则').click()
-        page.get_by_label('消息模板').select_option(copy['id'])
-        page.get_by_label('启用规则').check()
-        page.get_by_role('button', name='保存规则').click()
-        expect(page.get_by_text('规则已保存')).to_be_visible()
+        rule = page.get_by_role('group', name='第 1 条规则', exact=True)
+        expect(rule.get_by_label('规则标识')).to_have_value('push_rule')
+        expect(rule.get_by_label('事件类型', exact=True)).to_have_value('gitea.push')
+        rule.get_by_label('消息模板').select_option(copy['id'])
+        rule.get_by_label('启用此规则').check()
+        page.get_by_role('button', name='保存路由规则').click()
+        expect(page.get_by_role('status').get_by_text('路由规则已保存')).to_be_visible()
         second = _push(client, form['source_id'], payload=payload | {'after': 'e' * 40}).json()['trace_id']
         assert _wait_task(client, second, 'success')['message'] == '推送：bob'
         browser.close()

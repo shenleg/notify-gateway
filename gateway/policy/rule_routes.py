@@ -3,7 +3,7 @@
 from fastapi import APIRouter, HTTPException, Request
 
 from . import rule_data, rule_workflow
-from .rule_schema import PushRule, Rule, RuleTest, Simulation
+from .rule_schema import Rule, RuleTest, Simulation
 
 admin = APIRouter(prefix='/rules')
 _ERRORS = {
@@ -48,13 +48,3 @@ def _test(request: Request, form: RuleTest):
                                        source_adapters=state.source_adapters, channel_adapters=state.channel_adapters)
     except rule_workflow.RuleWorkflowError as exc:
         raise HTTPException(*_ERRORS[exc.reason]) from None
-
-
-@admin.get('/push')
-def _get(request: Request):
-    return rule_data.read_push_rule(request.app.state.store)
-
-
-@admin.put('/push')
-def _save(request: Request, rule: PushRule):
-    return rule_data.save_push_rule(request.app.state.store, request.state.actor, rule)

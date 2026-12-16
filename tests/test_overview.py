@@ -10,7 +10,7 @@ from threading import Event
 from playwright.sync_api import expect, sync_playwright
 
 from test_channels import _create as _channel, _receiver
-from test_delivery import _MAIN, _RULE, _bind, _wait_task
+from test_delivery import _MAIN, _bind, _save_push, _wait_task
 from test_sources import _ACCOUNT, _login, _push
 
 _OVERVIEW = '/api/admin/overview'
@@ -19,7 +19,7 @@ _READY = '/health/ready'
 
 
 def test_overview_counts_tasks_not_requests(serve, tmp_path):
-    """成功率只算今日创建且有明确结论的任务；重投、未匹配、测试发送和积压不稀释分母。"""
+    """成功率只算今日创建且有明确结论的任务；重投、被过滤事件、测试发送和积压不稀释分母。"""
     release = Event()
     with (_receiver() as (ok, received), _receiver(400) as (bad, rejected),
           _receiver(release=release) as (slow, _), serve() as client):
@@ -29,15 +29,15 @@ def test_overview_counts_tasks_not_requests(serve, tmp_path):
         source = form['source_id']
         client.post('/api/admin/channels/test', json={'channel_id': form['channel_id']}).raise_for_status()
         assert client.get(_OVERVIEW).json()['success_rate'] is None
-        client.put(_RULE, json=form).raise_for_status()
+        _save_push(client, form).raise_for_status()
         trace = _push(client, source, payload=_MAIN).json()['trace_id']
         _wait_task(client, trace, 'success')
         assert _push(client, source, payload=_MAIN).json()['duplicate']
-        _push(client, source).raise_for_status()  # 未匹配另一个分支，仍是独立事件。
-        client.put(_RULE, json=form | {'channel_id': _channel(client, bad)}).raise_for_status()
+        _push(client, source).raise_for_status()  # 另一个分支被过滤，仍是独立事件。
+        _save_push(client, form | {'channel_id': _channel(client, bad)}).raise_for_status()
         failed = _push(client, source, payload=_MAIN | {'after': 'c' * 40}).json()['trace_id']
         _wait_task(client, failed, 'permanent')
-        client.put(_RULE, json=form | {'channel_id': _channel(client, slow)}).raise_for_status()
+        _save_push(client, form | {'channel_id': _channel(client, slow)}).raise_for_status()
         try:
             for revision, status in [('d', 'sending'), ('e', 'pending')]:
                 push = _push(client, source, payload=_MAIN | {'after': revision * 40})
@@ -64,12 +64,12 @@ def test_offline_channel_does_not_block_gateway(serve, tmp_path):
         broken_id = form['channel_id']
         disabled_id = _channel(client, ok, enabled=False)
         healthy_id = _channel(client, ok)
-        client.put(_RULE, json=form).raise_for_status()
+        _save_push(client, form).raise_for_status()
         receipt = _push(client, form['source_id'], payload=_MAIN)
         task = _wait_task(client, receipt.raise_for_status().json()['trace_id'], 'connection_error')
         assert task['next_retry_at']
         assert client.get(_READY).raise_for_status().json()['ready']
-        client.put(_RULE, json=form | {'channel_id': healthy_id}).raise_for_status()
+        _save_push(client, form | {'channel_id': healthy_id}).raise_for_status()
         receipt = _push(client, form['source_id'], payload=_MAIN | {'after': 'c' * 40})
         assert receipt.status_code == 202
         _wait_task(client, receipt.json()['trace_id'], 'success')
@@ -87,11 +87,11 @@ def test_overview_in_browser(serve, tmp_path):
     with _receiver() as (ok, _), _receiver(400) as (bad, _), serve() as client, sync_playwright() as p:
         _login(client, tmp_path)
         form = _bind(client, ok)
-        client.put(_RULE, json=form).raise_for_status()
+        _save_push(client, form).raise_for_status()
         trace = _push(client, form['source_id'], payload=_MAIN).raise_for_status().json()['trace_id']
         _wait_task(client, trace, 'success')
         broken_id = _channel(client, bad, name='离线样例')
-        client.put(_RULE, json=form | {'channel_id': broken_id}).raise_for_status()
+        _save_push(client, form | {'channel_id': broken_id}).raise_for_status()
         trace = _push(client, form['source_id'], payload=_MAIN | {'after': 'c' * 40}).json()['trace_id']
         _wait_task(client, trace, 'permanent')
         browser = p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
@@ -140,7 +140,7 @@ def test_processor_recovers_after_lost_mount(serve, tmp_path):
     with _receiver(release=release) as (url, received), serve() as client:
         _login(client, tmp_path)
         form = _bind(client, url)
-        client.put(_RULE, json=form).raise_for_status()
+        _save_push(client, form).raise_for_status()
         trace = _push(client, form['source_id'], payload=_MAIN).raise_for_status().json()['trace_id']
         _wait_task(client, trace, 'sending')
         data = tmp_path / 'data'

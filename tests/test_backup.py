@@ -12,7 +12,7 @@ import yaml
 from playwright.sync_api import expect, sync_playwright
 
 from test_channels import _create as _channel, _receiver
-from test_delivery import _MAIN, _RULE, _bind, _wait_task
+from test_delivery import _MAIN, _RULES, _bind, _push_route, _save_push, _wait_task
 from test_sources import _ACCOUNT, _SECRET, _login, _push
 
 
@@ -31,7 +31,7 @@ def test_live_migration(serve, tmp_path):
     with _receiver() as (url, received), serve(home=home) as client:
         _login(client, home)
         form = _bind(client, url)
-        client.put(_RULE, json=form).raise_for_status()
+        _save_push(client, form).raise_for_status()
         session = client.cookies['session']
         first = client.get('/api/admin/config').json()['version']
         stop = Event()
@@ -66,7 +66,7 @@ def test_live_migration(serve, tmp_path):
             text = (restored / 'config/gateway.yaml').read_text()
             assert text == current['yaml'] == clone.get('/api/admin/config/export').text
             config = yaml.safe_load(text)
-            assert config['push_rule'] == clone.get(_RULE).json() == form
+            assert config['rules'] == clone.get(_RULES).raise_for_status().json() == [_push_route(form)]
             assert config['channels'][0]['url'] == f'{url}/{version}'
             trace = _push(clone, form['source_id'], payload=_MAIN).raise_for_status().json()['trace_id']
             _wait_task(clone, trace, 'success')
@@ -101,7 +101,7 @@ def test_no_history_redelivery(serve, tmp_path):
 
             def send(channel, suffix, status):
                 """向 channel 上报带唯一 suffix 的推送，返回到达 status 的任务；请求错误或超时抛出。"""
-                client.put(_RULE, json=form | {'channel_id': channel}).raise_for_status()
+                _save_push(client, form | {'channel_id': channel}).raise_for_status()
                 receipt = _push(client, source, payload=_MAIN | {'after': suffix * 40})
                 return _wait_task(client, receipt.raise_for_status().json()['trace_id'], status)
 
@@ -161,14 +161,14 @@ def test_retry_requires_explicit_selection(serve, tmp_path):
             _login(client, home)
             form = _bind(client, url)
             source = form['source_id']
-            client.put(_RULE, json=form).raise_for_status()
+            _save_push(client, form).raise_for_status()
             done_trace = _push(client, source, payload=_MAIN).raise_for_status().json()['trace_id']
             done = _wait_task(client, done_trace, 'success')
             try:
-                client.put(_RULE, json=form | {'channel_id': _channel(client, blocked_url)}).raise_for_status()
+                _save_push(client, form | {'channel_id': _channel(client, blocked_url)}).raise_for_status()
                 in_flight = _push(client, source, payload=_MAIN | {'after': 'd' * 40}).json()['trace_id']
                 _wait_task(client, in_flight, 'sending')
-                client.put(_RULE, json=form).raise_for_status()
+                _save_push(client, form).raise_for_status()
                 queued = _push(client, source, payload=_MAIN | {'after': 'e' * 40}).json()['trace_id']
                 task = _wait_task(client, queued, 'pending')
                 _run('backup', home, snapshot)
@@ -231,7 +231,7 @@ def test_confirmed_recovery_attempt_does_not_restart_automatic_retry(serve, tmp_
             # 原机的第一次重试延后，若恢复后错误地继续旧策略，第二次很快就会到期。
             client.put('/api/admin/retry-policy', json={'intervals_seconds': [60, 1]}).raise_for_status()
             form = _bind(client, url)
-            client.put(_RULE, json=form).raise_for_status()
+            _save_push(client, form).raise_for_status()
             trace = _push(client, form['source_id'], payload=_MAIN).raise_for_status().json()['trace_id']
             original = _wait_task(client, trace, 'temporary')
             assert original['next_retry_at'] and len(received) == 1
@@ -262,7 +262,7 @@ def test_pending_event_stays_held_after_restore(serve, tmp_path):
     with _receiver() as (url, received), serve(home=home) as client:
         _login(client, home)
         form = _bind(client, url)
-        client.put(_RULE, json=form).raise_for_status()
+        _save_push(client, form).raise_for_status()
         # 只在虚构来源注入持久化故障，卡在入站事务与异步结算之间；不通过数据库验证结果。
         with closing(sqlite3.connect(home / 'data/gateway.sqlite3')) as db, db:
             db.execute("""CREATE TRIGGER drill_block_match BEFORE UPDATE OF status ON events

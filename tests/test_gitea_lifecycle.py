@@ -94,7 +94,7 @@ def test_lifecycle_bindings(serve, tmp_path):
         assert client.get(_RULES).status_code == 401
         _login(client, tmp_path)
         templates = client.get(_TEMPLATES).raise_for_status().json()
-        examples = [entry for entry in templates if entry.get('event_type')]
+        examples = [entry for entry in templates if entry.get('event_type') and entry['id'] != 'gitea-push']
         assert {entry['name'] for entry in examples} == {
             'PR 创建', 'PR 关闭', 'PR 重新打开', 'PR 合并', 'Issue 创建', 'Issue 关闭', 'Issue 指派',
             '请求评审', '评审批准', '评审要求修改', '评审仅评论', 'Issue 指派个人提醒', 'Issue 关闭个人提醒',
@@ -189,7 +189,8 @@ def test_enable_assignment_in_browser(serve, tmp_path):
         page.get_by_label('密码', exact=True).fill(_ACCOUNT['password'])
         page.get_by_role('button', name='登录', exact=True).click()
         page.get_by_role('link', name='通知规则').click(timeout=4000)
-        choice = page.get_by_label('PR 与 Issue 示例')
+        page.get_by_text('从示例创建', exact=True).click()
+        choice = page.get_by_label('选择规则示例')
         choice.select_option(label='Issue 指派', timeout=4000)
         card = page.get_by_role('group', name='第 1 条规则')
         expect(card.get_by_label('启用此规则')).not_to_be_checked()

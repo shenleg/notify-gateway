@@ -8,14 +8,14 @@ from playwright.sync_api import expect, sync_playwright
 
 from gateway.policy.rules import evaluate
 from test_channels import _create as _channel, _receiver
-from test_delivery import _DELIVERIES, _MAIN, _RULE, _bind, _wait_task
+from test_delivery import _DELIVERIES, _MAIN, _bind, _push_route, _wait_task
 from test_sources import _ACCOUNT, _SECRET, _login, _push, _records
 
 _RULES = '/api/admin/rules'
 
 
 def _rule(binding, **changes):
-    """按首登表单 binding 和指定覆盖项返回规则样例；缺少实例标识抛出 KeyError。"""
+    """按来源和渠道的 binding 与覆盖项返回规则样例；缺少实例标识抛出 KeyError。"""
     return {'id': 'team', 'enabled': True, 'source_id': binding['source_id'], 'event_type': 'gitea.push',
             'conditions': [], 'channel_ids': [binding['channel_id']], 'template_id': '', 'stop': False} | changes
 
@@ -137,9 +137,8 @@ def test_custom_templates_share_preview_and_dedup(serve, tmp_path):
         broken = {'name': '缺字段', 'body': '{{ data.missing }}'}
         keys = [client.post(library, json=draft).raise_for_status().json()['id']
                 for draft in (first, same, last, broken)]
-        client.put(_RULE, json=binding | {'template_id': keys[0]}).raise_for_status()
-        routes = [_rule(binding, id=name, template_id=key) for name, key in zip(
-            ('same', 'broken', 'ops'), (keys[1], keys[3], keys[2]))]
+        routes = [_push_route(binding | {'template_id': keys[0]})] + [
+            _rule(binding, id=name, template_id=key) for name, key in zip(('same', 'broken', 'ops'), keys[1:])]
         client.put(_RULES, json=routes).raise_for_status()
         trace = _push(client, binding['source_id'], payload=_MAIN).raise_for_status().json()['trace_id']
         expected = [client.post(library + '/preview', json={
@@ -171,13 +170,12 @@ def test_mail_subject_dedup():
 
 
 def test_actual_requests_per_channel(serve, tmp_path):
-    """首登规则和多条路由共享去重范围；另一实例独立成功，不替失败渠道重发。"""
+    """多条路由共享去重范围；另一实例独立成功，不替失败渠道重发。"""
     with _receiver(400) as (dev, rejected), _receiver() as (ops, received), serve() as client:
         _login(client, tmp_path)
         binding = _bind(client, dev)
-        client.put(_RULE, json=binding).raise_for_status()
         second = _channel(client, ops)
-        routes = [_rule(binding), _rule(binding, id='both', channel_ids=[binding['channel_id'], second]),
+        routes = [_push_route(binding), _rule(binding), _rule(binding, id='both', channel_ids=[binding['channel_id'], second]),
                   _rule(binding, id='stop', channel_ids=[second], stop=True),
                   _rule(binding, id='later', template_id='event-summary')]
         client.put(_RULES, json=routes).raise_for_status()

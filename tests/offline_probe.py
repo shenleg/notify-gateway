@@ -90,8 +90,11 @@ if sys.argv[1] == 'recreate':
         secret = 'fictional-container-source'
         source = call(sources, {'type': 'gitea', 'name': '容器验收', 'secret': secret})
         call(sources + '/' + source['id'], {'enabled': True}, 'PATCH')
-        call('/api/admin/rules/push', {'enabled': True, 'source_id': source['id'], 'repository': 'lab/game',
-                                     'branch': 'main', 'channel_id': channel['id']}, 'PUT')
+        call('/api/admin/rules', [{'id': 'container-push', 'enabled': True, 'source_id': source['id'],
+                                  'event_type': 'gitea.push', 'channel_ids': [channel['id']], 'conditions': [
+                                      {'field': 'repository', 'op': 'eq', 'value': 'lab/game'},
+                                      {'field': 'branch', 'op': 'eq', 'value': 'main'},
+                                  ]}], 'PUT')
         for count, revision in enumerate(('b', 'c'), start=1):
             payload = json.dumps({'repository': {'id': 71, 'full_name': 'lab/game'},
                                   'ref': 'refs/heads/main', 'before': 'a' * 40, 'after': revision * 40,

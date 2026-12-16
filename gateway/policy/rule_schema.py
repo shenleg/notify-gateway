@@ -9,29 +9,6 @@ from . import conditions, templates
 from .targets import DynamicPerson, FixedPerson, GroupChat
 
 
-class PushRule(BaseModel, extra='forbid', str_strip_whitespace=True):
-    """按来源、仓库全名和分支绑定出站实例；返回规范化表单，字段错误抛出 ValidationError。"""
-
-    enabled: bool = Field(default=False, strict=True)
-    source_id: str = ''
-    repository: str = ''
-    branch: str = 'main'
-    channel_id: str = ''
-    template_id: str | None = None
-
-
-def _validate_push_rule(rule: PushRule, config: dict) -> None:
-    templates.resolve(config, rule.template_id)
-    if not rule.enabled:
-        return
-    if not any(s['id'] == rule.source_id and s['type'] == 'gitea' for s in config['sources']):
-        raise ValueError('请选择 Gitea 事件源')
-    if not rule.repository or not rule.branch:
-        raise ValueError('请填写仓库全名和分支')
-    if not any(c['id'] == rule.channel_id and c['type'] == 'webhook' for c in config['channels']):
-        raise ValueError('请选择出站 Webhook 实例')
-
-
 class Rule(BaseModel, extra='forbid'):
     """由来源、事件类型、筛选条件和投递选项构造一条规则；非法字段抛出 ValidationError。"""
 
@@ -50,7 +27,7 @@ def validate_config(items: list) -> None:
     """检查有序列表 items 的规则结构和标识；无返回值，错误抛出 ConfigError 或 ValidationError。"""
     if not isinstance(items, list):
         raise ConfigError('必须填写规则列表')
-    seen = {'push_rule'}  # 首登示例参与同一条处理记录，保留独立标识。
+    seen = set()
     for i, item in enumerate(items):
         rule = Rule.model_validate(item)
         if rule.id in seen:
@@ -77,7 +54,6 @@ class Simulation(BaseModel, extra='forbid'):
     """接收待模拟的规则草稿和事件输入；字段不合法时抛出 ValidationError。"""
 
     rules: list[Rule]
-    push_rule: PushRule | None = None
     trace_id: str | None = None
     event: _PastedEvent | None = None
 
@@ -99,12 +75,14 @@ def check_bindings(config: dict, db: sqlite3.Connection) -> None:
         if not channels.keys() >= set(item['channel_ids']):
             raise ConfigError(f'rules[{i}].channel_ids：渠道不存在')
         template_id = item.get('template_id')
+        if not template_id:
+            continue
         path = f'rules[{i}].template_id'
         try:
             template = templates.resolve(config, template_id)
         except templates.TemplateError as exc:
             raise ConfigError(f'{path}：{exc}') from None
-        required_type = 'gitea.push' if template_id == 'gitea-push' else template.get('event_type')
+        required_type = template.get('event_type')
         if required_type and item['event_type'] != required_type:
             raise ConfigError(f'{path}：模板不适用于此事件类型')
         # 个人示例不能退化成向固定端点广播，也不能改用与模板语义无关的目标。
@@ -115,9 +93,3 @@ def check_bindings(config: dict, db: sqlite3.Connection) -> None:
             targets = item.get('targets') or []
             if not targets or any(t['kind'] != 'dynamic_person' or t['field'] != field for t in targets):
                 raise ConfigError(f'rules[{i}].targets：此示例的动态账号字段必须为 {field}')
-    if 'push_rule' in config:
-        rule = PushRule.model_validate(config['push_rule'])
-        try:
-            _validate_push_rule(rule, config)
-        except ValueError as exc:
-            raise ConfigError(f'push_rule：{exc}') from None

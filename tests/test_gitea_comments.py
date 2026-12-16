@@ -70,9 +70,10 @@ def test_comment_example_in_browser(serve, tmp_path):
         page.get_by_label('密码', exact=True).fill(_ACCOUNT['password'])
         page.get_by_role('button', name='登录', exact=True).click()
         page.get_by_role('link', name='通知规则').click()
+        page.get_by_text('从示例创建', exact=True).click()
         cases = [('Issue 评论提及', 'issue_comment'), ('PR 评论提及', 'pull_request_comment')]
         for index, (name, _) in enumerate(cases, 1):
-            page.get_by_label('PR 与 Issue 示例').select_option(label=name, timeout=4000)
+            page.get_by_label('选择规则示例').select_option(label=name, timeout=4000)
             card = page.get_by_role('group', name=f'第 {index} 条规则')
             expect(card.get_by_label('启用此规则')).not_to_be_checked()
             expect(card.get_by_label('动态账号字段')).to_have_value('data.mentions')
@@ -134,7 +135,8 @@ def test_comment_example_in_browser(serve, tmp_path):
         assert len(received) == 4 and not requests
 
         # 两类规则同时启用，且评审正文故意点名另一人，才能确认不是偶然没有串发。
-        page.get_by_label('PR 与 Issue 示例').select_option(label='评审仅评论')
+        page.get_by_text('从示例创建', exact=True).click()
+        page.get_by_label('选择规则示例').select_option(label='评审仅评论', timeout=4000)
         review_card = page.get_by_role('group', name='第 3 条规则')
         expect(review_card.get_by_label('启用此规则')).not_to_be_checked()
         expect(review_card.get_by_label('动态账号字段')).to_have_value('data.author')

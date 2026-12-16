@@ -3,33 +3,18 @@
 from gateway.delivery import channels, smtp
 from gateway.records.logs import redact
 from . import conditions, templates
-from .rule_schema import PushRule, Rule
+from .rule_schema import Rule
 from .targets import resolve_targets
 
 
-def _ordered(config):
-    # 保留首登表单和旧 YAML 的位置与语义，但任务必须参与全事件去重。
-    push = PushRule(**config.get('push_rule', {}))
-    if push.enabled:
-        yield Rule(id='push_rule', enabled=True, source_id=push.source_id, event_type='gitea.push',
-                   channel_ids=[push.channel_id], template_id=push.template_id or ''), push
-    for item in config.get('rules', []):
-        yield Rule.model_validate(item), None
-
-
-def _match(event, rule, push):
+def _match(event, rule):
     if event['source_id'] != rule.source_id:
         return 'unmatched', '事件源不匹配'
     if event['type'] != rule.event_type:
         return 'unmatched', '事件类型不匹配'
-    if push:
-        if event.get('repository') != push.repository:
-            return 'unmatched', '仓库不匹配'
-        if event.get('branch') != push.branch:
-            return 'unmatched', '分支不匹配'
     if not conditions.matches(event, rule.conditions):
         return 'filtered', '条件不满足，已过滤'
-    return 'matched', '命中主分支推送' if push else '已匹配'
+    return 'matched', '已匹配'
 
 
 def evaluate(event: dict, config: dict, *, is_closed=None) -> dict:
@@ -40,10 +25,11 @@ def evaluate(event: dict, config: dict, *, is_closed=None) -> dict:
     fields = config.get('sensitive_fields', [])
     template_event = redact(event, fields)
     status = 'unmatched'
-    for rule, push in _ordered(config):
+    for item in config.get('rules', []):
+        rule = Rule.model_validate(item)
         if not rule.enabled:
             continue
-        outcome, reason = _match(event, rule, push)
+        outcome, reason = _match(event, rule)
         if outcome == 'filtered' and status == 'unmatched':
             status = 'filtered'
         render_failed = False

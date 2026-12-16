@@ -1,20 +1,20 @@
-// 管理首登推送示例与有序路由规则；凭据仍由事件源和投递渠道页面维护。
+// 编辑有序路由规则并用当前草稿模拟；凭据由事件源和投递渠道页维护。
 import { Button, Empty, Loading } from '../../shared/ui/controls';
-import { GiteaExamples } from './GiteaExamples';
+import { RuleExamples } from './GiteaExamples';
 import { RuleSimulation } from './RuleSimulation';
-import type { Draft, History, Instance, Person, PushRule, Route, RuleTemplate, Target } from './ruleTypes';
+import type { Draft, History, Instance, Person, Route, RuleTemplate, Target } from './ruleTypes';
 import { useOrderedRules, useRuleEditor } from './useRuleEditor';
 
-function OrderedRules({ sources, channels, templates, people, groups, initial, pushRule, history }: {
+function OrderedRules({ sources, channels, templates, people, groups, initial, history }: {
   sources: Instance[]; channels: Instance[]; templates: RuleTemplate[]; people: Person[]; groups: { alias: string }[];
-  initial: Route[]; pushRule: PushRule; history: History[];
+  initial: Route[]; history: History[];
 }) {
   const editor = useOrderedRules(initial, templates, channels);
   const { routes, busy, notice, error } = editor;
 
   return <><section className="rules">
     <h2>路由规则</h2>
-    <p>按列表顺序匹配。已启用的主分支推送示例先执行。</p>
+    <p>按列表顺序匹配，命中「匹配后停止」的规则后不再检查后续规则。</p>
     <details className="route-help">
       <summary>组合条件写法</summary>
       <p>留空表示不过滤。用 <code>all</code>、<code>any</code>、<code>not</code> 组合条件，可用点号读取嵌套字段。</p>
@@ -22,8 +22,7 @@ function OrderedRules({ sources, channels, templates, people, groups, initial, p
       <pre>{'{"not": {"field": "actor", "op": "regex", "value": "-bot$"}}'}</pre>
     </details>
     <form onSubmit={event => { event.preventDefault(); void editor.save(); }}>
-      <GiteaExamples templates={templates} add={editor.addExample} />
-      {!routes.length && <Empty>暂无路由规则，可添加规则或从示例开始。</Empty>}
+      {!routes.length && <Empty>暂无路由规则。添加一条规则后，选择事件源、事件类型和投递渠道。</Empty>}
       {routes.map((route, index) => {
         const change = (values: Partial<Draft>) => editor.change(route.key, values);
         const choices = editor.choicesFor(route);
@@ -35,7 +34,7 @@ function OrderedRules({ sources, channels, templates, people, groups, initial, p
               <option value="">请选择事件源</option>
               {sources.map(s => <option key={s.id} value={s.id}>{s.name}{!s.enabled && '（已停用）'}</option>)}
             </select></label>
-            <label>事件类型<input required value={route.event_type} placeholder="gitea.push" onChange={e => change({ event_type: e.target.value })} /></label>
+            <label>事件类型<input required value={route.event_type} placeholder="build.failed" onChange={e => change({ event_type: e.target.value })} /></label>
             <label>消息模板<select value={route.template_id} onChange={e => change({ template_id: e.target.value })}>
               <option value="">按事件类型选用默认模板</option>
               {choices.templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
@@ -102,48 +101,20 @@ function OrderedRules({ sources, channels, templates, people, groups, initial, p
         <Button busy={busy}>保存路由规则</Button>
       </div>
     </form>
+    <RuleExamples templates={templates} add={editor.addExample} disabled={busy} />
     {notice && <p role="status" className="success">{notice}</p>}
     {error && <p role="alert">{error}</p>}
   </section>
-  <RuleSimulation channels={channels} history={history} revision={[routes, pushRule]}
-    readDraft={() => ({ rules: editor.readRules(), push_rule: pushRule })} />
+  <RuleSimulation channels={channels} history={history} revision={routes}
+    readDraft={() => ({ rules: editor.readRules() })} />
   </>;
 }
 
-/** 返回推送示例与有序路由表单，无需参数；加载或保存失败在页面显示错误。 */
+/** 展示通用路由表单和规则模拟；加载失败时在页面显示错误。 */
 export function Rules() {
-  const { data, pushChoices, rule, busy, saved, error, changePushRule, savePush } = useRuleEditor();
-  return <><section className="rules">
-    <h2>主分支推送</h2>
-    {!rule && !error && <Loading>正在读取通知规则…</Loading>}
-    {rule && <form onSubmit={event => { event.preventDefault(); void savePush(); }}>
-      <label>事件源实例<select required={rule.enabled} value={rule.source_id} disabled={busy}
-        onChange={e => changePushRule({ source_id: e.target.value })}>
-        <option value="">请选择 Gitea 事件源</option>
-        {pushChoices.sources.map(s => <option key={s.id} value={s.id}>{s.name}{!s.enabled && '（已停用）'}</option>)}
-      </select></label>
-      <label>仓库全名<input required={rule.enabled} value={rule.repository} disabled={busy} placeholder="组织名/仓库名"
-        onChange={e => changePushRule({ repository: e.target.value })} /></label>
-      <label>分支名称<input required={rule.enabled} value={rule.branch} disabled={busy} placeholder="main"
-        onChange={e => changePushRule({ branch: e.target.value })} /></label>
-      <label>出站实例<select required={rule.enabled} value={rule.channel_id} disabled={busy}
-        onChange={e => changePushRule({ channel_id: e.target.value })}>
-        <option value="">请选择 Webhook 实例</option>
-        {pushChoices.channels.map(c => <option key={c.id} value={c.id}>{c.name}{!c.enabled && '（已停用）'} · {c.url}</option>)}
-      </select></label>
-      <label>消息模板<select value={rule.template_id || ''} disabled={busy}
-        onChange={e => changePushRule({ template_id: e.target.value })}>
-        <option value="">自动选择</option>
-        {pushChoices.templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-      </select></label>
-      <label className="rule-enable"><input type="checkbox" checked={rule.enabled} disabled={busy}
-        onChange={e => changePushRule({ enabled: e.target.checked })} />启用规则</label>
-      <Button busy={busy}>保存规则</Button>
-    </form>}
-    {saved && <p role="status" className="success">规则已保存</p>}
-    {error && <p role="alert">{error}</p>}
-  </section>
-  {data && rule && <OrderedRules sources={data.sources} channels={data.channels} templates={data.templates}
-    people={data.people} groups={data.groups} initial={data.routes} pushRule={rule} history={data.history} />}
-  </>;
+  const { data, error } = useRuleEditor();
+  if (error) return <p role="alert">{error}</p>;
+  if (!data) return <Loading>正在读取通知规则…</Loading>;
+  return <OrderedRules sources={data.sources} channels={data.channels} templates={data.templates}
+    people={data.people} groups={data.groups} initial={data.routes} history={data.history} />;
 }

@@ -6,7 +6,7 @@ import yaml
 from playwright.sync_api import expect, sync_playwright
 
 from test_channels import CHANNELS, _create as _channel, _receiver
-from test_delivery import _MAIN, _RULE, _bind, _wait_task
+from test_delivery import _MAIN, _RULES, _bind, _push_route, _save_push, _wait_task
 from test_sources import _ACCOUNT, _SECRET, _SOURCES, _create, _login, _push, _records
 
 
@@ -18,18 +18,21 @@ def test_push_rule_reload_and_rollback(serve, tmp_path):
     with serve() as client, _receiver() as (url, received):
         _login(client, tmp_path)
         rule = _bind(client, url)
-        client.put(_RULE, json=rule).raise_for_status()
+        _save_push(client, rule).raise_for_status()
         original = client.get(_CONFIG).json()
-        assert yaml.safe_load(original['yaml'])['push_rule'] == rule
-        for field in ('channel_id', 'source_id'):
-            invalid = original['yaml'].replace(f"{field}: {rule[field]}", f'{field}: missing')
-            response = client.put(_CONFIG, json={'version': original['version'], 'yaml': invalid})
-            assert response.status_code == 422 and 'push_rule' in response.text
+        assert yaml.safe_load(original['yaml'])['rules'] == [_push_route(rule)]
+        for patch in ({'channel_ids': ['missing']}, {'source_id': 'missing'}):
+            invalid = yaml.safe_load(original['yaml'])
+            invalid['rules'][0].update(patch)
+            response = client.put(_CONFIG, json={'version': original['version'], 'yaml': yaml.safe_dump(invalid)})
+            assert response.status_code == 422 and 'rules[0]' in response.text
         path = tmp_path / 'config/gateway.yaml'
-        path.write_text(original['yaml'].replace('branch: main', 'branch: release'))
-        assert client.get(_RULE).json() == rule | {'branch': 'release'}
+        changed = yaml.safe_load(original['yaml'])
+        changed['rules'] = [_push_route(rule | {'branch': 'release'})]
+        path.write_text(yaml.safe_dump(changed))
+        assert client.get(_RULES).json() == changed['rules']
         _push(client, rule['source_id'], payload=_MAIN).raise_for_status()
-        assert _records(client)[0]['status'] == 'unmatched' and not received
+        assert _records(client)[0]['status'] == 'filtered' and not received
         current = client.get(_CONFIG).json()
         client.post(f"{_CONFIG}/versions/{original['version']}/rollback",
                     json={'version': current['version']}).raise_for_status()

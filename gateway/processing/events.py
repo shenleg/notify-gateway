@@ -167,10 +167,7 @@ def _process_event(db, store, row):
     plan = plan_deliveries(db, envelope, config, kind, json.loads(row['closed_scopes']))
     processed_at = datetime.now(UTC).isoformat()
     outcome = plan['status']
-    if outcome == 'unmatched' and any(r['rule_id'] == 'push_rule' and kind == 'gitea.push'
-                                      for r in plan['results']):
-        outcome = 'filtered'
-    elif outcome == 'matched' and not plan['tasks']:
+    if outcome == 'matched' and not plan['tasks']:
         if any(r.get('render_failed') for r in plan['results']):
             outcome = 'failed'
         elif any(r['status'] == 'closed' for r in plan['results']):

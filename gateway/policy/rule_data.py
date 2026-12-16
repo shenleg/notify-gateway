@@ -6,7 +6,7 @@ from gateway.adapter_sdk import Adapter, SourceManifest
 from gateway.processing import events
 from gateway.records.logs import redact
 from gateway.runtime.store import Store
-from .rule_schema import PushRule, Rule, Simulation, check_bindings, validate_config
+from .rule_schema import Rule, Simulation, check_bindings, validate_config
 
 
 def list_rules(store: Store) -> list[dict]:
@@ -25,24 +25,6 @@ def replace_rules(store: Store, actor: str, items: list[Rule]) -> list[dict]:
     return config['rules']
 
 
-def read_push_rule(store: Store) -> dict:
-    """读取 store 的主分支推送规则，未配置则返回默认值；读取或校验失败时透传异常。"""
-    config = store.read_config()
-    return PushRule(**config.get('push_rule', {})).model_dump(exclude_none=True)
-
-
-def save_push_rule(store: Store, actor: str, rule: PushRule) -> dict:
-    """保存主分支推送 rule 并按启停变化为 actor 审计；返回保存值，失败时透传异常。"""
-    with store.transaction() as db:
-        config = store.read_config()
-        previous = config.get('push_rule', {}).get('enabled', False)
-        action = 'rule.enable' if rule.enabled else 'rule.disable'
-        store.audit(db, actor, action if previous != rule.enabled else 'rule.update')
-        config['push_rule'] = rule.model_dump(exclude_none=True)
-        store.write_config(config)
-    return config['push_rule']
-
-
 def load_simulation(store: Store, form: Simulation,
                     source_adapters: Mapping[str, Adapter[SourceManifest]]) -> tuple[dict, dict | None]:
     """返回叠加 form 草稿的配置与脱敏事件；调用方须先校验事件输入二选一。
@@ -53,8 +35,6 @@ def load_simulation(store: Store, form: Simulation,
     with store.transaction(write=False) as db:
         config = store.read_config()
         config['rules'] = [rule.model_dump() for rule in form.rules]
-        if form.push_rule is not None:
-            config['push_rule'] = form.push_rule.model_dump()
         validate_config(config['rules'])
         check_bindings(config, db)
         fields = config.get('sensitive_fields', [])

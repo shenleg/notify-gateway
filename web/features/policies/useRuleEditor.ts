@@ -1,7 +1,7 @@
-// 管理通知规则页的加载、主分支推送草稿和有序规则编辑流程。
+// 管理通知规则页的加载和有序规则编辑流程。
 import { useEffect, useRef, useState } from 'react';
-import { loadRulePage, savePushRule, saveRules } from './ruleRequests';
-import type { Draft, Instance, PushRule, Route, RuleTemplate, Target } from './ruleTypes';
+import { loadRulePage, saveRules } from './ruleRequests';
+import type { Draft, Instance, Route, RuleTemplate, Target } from './ruleTypes';
 
 const emptyRoute: Route = {
   id: '', enabled: false, source_id: '', event_type: '', conditions: [], channel_ids: [], template_id: '', stop: false,
@@ -12,45 +12,16 @@ const emptyTargets: Record<Target['kind'], Target> = {
   group_chat: { kind: 'group_chat', alias: '' },
 };
 
-/** 加载规则页数据并管理主分支推送草稿；返回页面数据、保存动作与反馈，读取或保存错误就地记录。 */
+/** 加载路由规则及表单数据；返回数据和加载错误，失败不抛出请求异常。 */
 export function useRuleEditor() {
   const [data, setData] = useState<Awaited<ReturnType<typeof loadRulePage>>>();
-  const [rule, setRule] = useState<PushRule>();
-  const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    loadRulePage().then(loaded => {
-      setData(loaded);
-      setRule(loaded.rule);
-    }).catch(err => setError(err.message));
+    loadRulePage().then(setData).catch(err => setError(err.message));
   }, []);
 
-  function changePushRule(values: Partial<PushRule>) {
-    if (!rule) return;
-    setRule({ ...rule, ...values });
-    setSaved(false);
-    setError('');
-  }
-
-  async function savePush() {
-    if (!rule) return;
-    setBusy(true);
-    setError('');
-    try {
-      setRule(await savePushRule(rule));
-      setSaved(true);
-    } catch (err) { setError((err as Error).message); }
-    finally { setBusy(false); }
-  }
-
-  const pushChoices = {
-    sources: data?.sources.filter(source => source.type === 'gitea') ?? [],
-    channels: data?.channels.filter(channel => channel.type === 'webhook') ?? [],
-    templates: data?.templates.filter(template => !template.event_type) ?? [],
-  };
-  return { data, pushChoices, rule, busy, saved, error, changePushRule, savePush };
+  return { data, error };
 }
 
 /**
@@ -84,7 +55,7 @@ export function useOrderedRules(initial: Route[], templates: RuleTemplate[], cha
     let id = example.id;
     for (let suffix = 2; routes.some(route => route.id === id); suffix++) id = `${example.id}-${suffix}`;
     edit([...routes, { ...emptyRoute, id, event_type: example.event_type, template_id: example.id,
-      conditions: JSON.stringify({ field: 'repository', op: 'eq', value: '组织名/仓库名' }, null, 2),
+      conditions: JSON.stringify(example.rule_example?.conditions ?? { field: 'repository', op: 'eq', value: '组织名/仓库名' }, null, 2),
       targets: example.target_field ? [{ kind: 'dynamic_person', field: example.target_field, include_actor: false }] : undefined,
       key: sequence.current++ }]);
   }
@@ -119,8 +90,7 @@ export function useOrderedRules(initial: Route[], templates: RuleTemplate[], cha
   function choicesFor(route: Draft) {
     const channelType = templates.find(template => template.id === route.template_id)?.channel_type;
     return {
-      templates: templates.filter(template => !(template.event_type || template.id === 'gitea-push') ||
-        route.event_type === (template.event_type || 'gitea.push')),
+      templates: templates.filter(template => !template.event_type || route.event_type === template.event_type),
       // 已选渠道即使不符合新模板也须留在界面上，方便管理员主动取消。
       channels: channels.filter(channel => !channelType || channel.type === channelType || route.channel_ids.includes(channel.id)),
       channelType,

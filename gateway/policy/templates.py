@@ -18,10 +18,14 @@ admin = APIRouter(prefix='/templates')
 
 # 只把副本保存到配置；内置模板更新不应改写管理员已经定稿的正文。
 _BUILTINS = [
-    {'id': 'gitea-push', 'name': '代码推送', 'body': (
+    {'id': 'gitea-push', 'name': '代码推送', 'event_type': 'gitea.push', 'body': (
         '{{ actor }} 向 {{ repository }} 的 {{ branch }} 分支推送了代码'
         '{% if data.head_commit.message | default("") %}\n{{ data.head_commit.message }}{% endif %}'),
-     'subject': '{{ repository }} · 分支推送'},
+     'subject': '{{ repository }} · 分支推送',
+     'rule_example': {'conditions': {'all': [
+         {'field': 'repository', 'op': 'eq', 'value': '组织名/仓库名'},
+         {'field': 'branch', 'op': 'eq', 'value': 'main'},
+     ]}}},
     {'id': 'gitea-pr', 'name': '合并请求', 'body': '{{ actor }} 更新了 {{ repository }} 的合并请求：{{ data.pull_request.title }}'},
     {'id': 'gitea-issue', 'name': 'Issue 变更', 'body': '{{ actor }} 更新了 {{ repository }} 的 Issue：{{ data.issue.title }}'},
     {'id': 'gitea-review', 'name': '代码评审', 'body': '{{ actor }} 更新了评审：{{ data.pull_request.title }}\n{{ data.review.content | default("") }}'},
@@ -133,11 +137,10 @@ class Message:
 _LABELS = {'webhook': 'Webhook 正文', 'smtp': '邮件正文', 'lan': '内网通正文'}
 
 
-def resolve(config: dict, template_id: str | None) -> dict:
-    """从已校验 config 按 template_id 读取模板，旧推送规则省略引用时沿用内置模板；缺失抛出 TemplateError。"""
-    key = template_id or 'gitea-push'
+def resolve(config: dict, template_id: str) -> dict:
+    """从 config 按 template_id 读取模板；缺失抛出 TemplateError。"""
     for item in [*_BUILTINS, *config.get('templates', [])]:
-        if item['id'] == key:
+        if item['id'] == template_id:
             return item
     raise TemplateError('引用的消息模板不存在')
 
@@ -188,7 +191,7 @@ _SAMPLES = {
 
 
 for _item in _BUILTINS:
-    if _kind := _item.get('event_type'):
+    if (_kind := _item.get('event_type')) and _item['id'] not in _SAMPLES:
         _object = 'pull_request' if _kind.startswith('gitea.pull_request.') else 'issue'
         _example = {'number': 9, 'title': '修复存档',
                     'html_url': f"https://git.example/lab/game/{'pulls' if _object == 'pull_request' else 'issues'}/9"}

@@ -8,11 +8,11 @@ from threading import Event
 
 from playwright.sync_api import expect, sync_playwright
 
-from test_delivery import _DELIVERIES, _MAIN, _RULE, _wait_task
+from test_delivery import _DELIVERIES, _MAIN, _RULES, _save_push, _wait_task
 from test_retry import _send
 from test_channels import CHANNELS, _create as _channel, _receiver
 from test_sources import _ACCOUNT, _PUSH, _create as _source, _login, _push
-from test_rules import _RULES, _rule
+from test_rules import _rule
 
 _RESEND = f'{_DELIVERIES}/resend'
 
@@ -28,7 +28,7 @@ def test_resend_exhausted_task_with_fresh_budget(serve, tmp_path):
         client.put(f"{CHANNELS}/{rule['channel_id']}", json={
             'type': 'webhook', 'url': url, 'name': '研发', 'enabled': True,
             'auth': 'bearer', 'token': 'example-resend-rotated'}).raise_for_status()
-        client.put(_RULE, json=rule | {'channel_id': _channel(client, new)}).raise_for_status()
+        _save_push(client, rule | {'channel_id': _channel(client, new)}).raise_for_status()
         result = client.post(_RESEND, json={'delivery_ids': [task_id]}).raise_for_status().json()
         assert result == {'queued': [task_id], 'skipped': []}
         done = _wait_task(client, trace, 'success')
@@ -99,7 +99,7 @@ def test_resend_from_event_and_delivery_pages(serve, tmp_path):
     with _receiver(lambda: code) as (url, received), serve() as client, sync_playwright() as playwright:
         rule, trace = _send(client, tmp_path, url, [])
         original = _wait_task(client, trace, 'permanent')
-        unmatched = _push(client, rule['source_id'], payload=_PUSH).raise_for_status().json()['trace_id']
+        filtered = _push(client, rule['source_id'], payload=_PUSH).raise_for_status().json()['trace_id']
         browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
         page = browser.new_page(viewport={'width': 390, 'height': 844})
         page.goto(str(client.base_url))
@@ -111,9 +111,9 @@ def test_resend_from_event_and_delivery_pages(serve, tmp_path):
         expect(summaries).to_have_count(2)
         for summary in summaries.all():
             summary.click()
-        no_tasks = page.locator('article').filter(has_text=unmatched)
+        no_tasks = page.locator('article').filter(has_text=filtered)
         expect(no_tasks.get_by_text('此事件未产生投递任务，无法补发。')).to_be_visible()
-        assert client.post(_RESEND, json={'trace_id': unmatched}).raise_for_status().json() == {
+        assert client.post(_RESEND, json={'trace_id': filtered}).raise_for_status().json() == {
             'queued': [], 'skipped': []}
         event = page.locator('article').filter(has_text=trace)
         code = 202

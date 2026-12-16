@@ -10,7 +10,7 @@ import yaml
 from playwright.sync_api import expect, sync_playwright
 
 from test_channels import ACCOUNT, CHANNELS, _create, _login, _receiver
-from test_delivery import _MAIN, _RULE, _wait_task
+from test_delivery import _MAIN, _save_push, _wait_task
 from test_sources import _create as _source, _push
 
 
@@ -53,7 +53,7 @@ def test_form_basic_signature_and_formal_event(serve, tmp_path):
         })
         form = {'enabled': True, 'source_id': source, 'repository': 'lab/game', 'branch': 'main',
                 'channel_id': channel}
-        client.put(_RULE, json=form).raise_for_status()
+        _save_push(client, form).raise_for_status()
         note = 'a&url=https://other.example&auth=rewrite "\n通知'
         payload = _MAIN | {'url': 'http://elsewhere.invalid', 'authorization': 'raw-secret',
                            'head_commit': {'message': note}}
@@ -170,7 +170,7 @@ def test_retry_preserves_rendered_request(serve, tmp_path):
         form = {'type': 'webhook', 'name': '构建', 'url': url, 'enabled': True, 'auth': 'bearer',
                 'protocol': {'body_format': 'text', 'body_template': '{{ repository }}: {{ message }}'}}
         channel = client.post(CHANNELS, json=form | {'token': 'sample-original'}).raise_for_status().json()['id']
-        client.put(_RULE, json={'enabled': True, 'source_id': source, 'repository': 'lab/game', 'branch': 'main',
+        _save_push(client, {'enabled': True, 'source_id': source, 'repository': 'lab/game', 'branch': 'main',
                                 'channel_id': channel}).raise_for_status()
         trace = _push(client, source, payload=_MAIN).raise_for_status().json()['trace_id']
         _wait_task(client, trace, 'temporary')

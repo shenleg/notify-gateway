@@ -291,7 +291,25 @@ def test_browser_mapping_and_tracking(serve, tmp_path):
         audit = client.get('/api/admin/audit').json()
         assert {'source.create', 'source.update', 'source.enable'} <= {row['action'] for row in audit}
         assert _KEY not in str(audit) + str(source) + page.content()
-        receipt = _report(client, source['id'], to_users=['zhangsan', 'lisi']).raise_for_status().json()
+
+        # 只有通用入站来源，也能直接建立并启用规则，不需要任何 Gitea 设置。
+        with _receiver() as (url, received):
+            channel = _channel(client, url, name='构建通知')
+            page.get_by_role('link', name='通知规则').click()
+            expect(page.get_by_role('heading', name='主分支推送')).to_have_count(0)
+            expect(page.get_by_label('选择规则示例')).not_to_be_visible()
+            page.get_by_role('button', name='添加路由规则').click()
+            rule = page.get_by_role('group', name='第 1 条规则')
+            rule.get_by_label('规则标识').fill('build-failed')
+            rule.get_by_label('规则来源').select_option(source['id'])
+            rule.get_by_label('事件类型', exact=True).fill('build.failed')
+            rule.get_by_role('checkbox', name='构建通知').check()
+            rule.get_by_label('启用此规则').check()
+            page.get_by_role('button', name='保存路由规则').click()
+            expect(page.get_by_text('路由规则已保存')).to_be_visible()
+            receipt = _report(client, source['id'], to_users=['zhangsan', 'lisi']).raise_for_status().json()
+            task = _wait_task(client, receipt['trace_id'], 'success')
+            assert task['channel_id'] == channel and received[0][2]['message'] == 'build.failed · alice · change-42'
         _records(client)
         page.get_by_role('link', name='事件记录', exact=True).click()
         page.get_by_text('查看详情').click(timeout=4000)

@@ -9,7 +9,7 @@ import time
 from playwright.sync_api import expect, sync_playwright
 
 from test_channels import _receiver
-from test_delivery import _MAIN, _RULE, _bind, _wait_task
+from test_delivery import _MAIN, _bind, _save_push, _wait_task
 from test_sources import _ACCOUNT, _create, _login, _push
 
 _EVENTS = '/api/admin/events'
@@ -52,7 +52,7 @@ def test_combined_filters_and_attempt_history(serve, tmp_path):
     with _receiver(503) as (url, received), serve() as client:
         _login(client, tmp_path)
         form = _bind(client, url)
-        client.put(_RULE, json=form).raise_for_status()
+        _save_push(client, form).raise_for_status()
         client.put('/api/admin/retry-policy', json={'intervals_seconds': [1]}).raise_for_status()
         filtered = _push(client, form['source_id'], payload=_MAIN | {'ref': 'refs/heads/other'}).json()['trace_id']
         sent = _push(client, form['source_id'], payload=_MAIN).json()['trace_id']
@@ -62,7 +62,7 @@ def test_combined_filters_and_attempt_history(serve, tmp_path):
         filters = criteria | {'channel_id': form['channel_id'], 'target': url, 'delivery_status': 'failed'}
         assert [row['trace_id'] for row in client.get(_EVENTS, params=filters).raise_for_status().json()] == [sent]
         assert [row['delivery_id'] for row in client.get(_DELIVERIES, params=filters).raise_for_status().json()] == [task['delivery_id']]
-        assert client.get(_DELIVERIES, params=filters | {'event_status': 'unmatched'}).json() == []
+        assert client.get(_DELIVERIES, params=filters | {'event_status': 'filtered'}).json() == []
         [entry] = client.get(_EVENTS, params=criteria | {'event_outcome': 'filtered'}).raise_for_status().json()
         assert entry['trace_id'] == filtered
         timeline = client.get(f"{_DELIVERIES}/{task['delivery_id']}/timeline").raise_for_status().json()
@@ -76,7 +76,7 @@ def test_timeline_from_both_admin_pages(serve, tmp_path):
     with _receiver(400) as (url, _), serve() as client, sync_playwright() as playwright:
         _login(client, tmp_path)
         form = _bind(client, url)
-        client.put(_RULE, json=form).raise_for_status()
+        _save_push(client, form).raise_for_status()
         trace = _push(client, form['source_id'], payload=_MAIN | {'secret': 'fictional-raw-secret'}).json()['trace_id']
         _wait_task(client, trace, 'permanent')
         browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
@@ -149,7 +149,7 @@ def test_delivery_export_keeps_combined_filters_and_redacts_historical_message(s
     with _receiver(400) as (url, received), serve() as client:
         _login(client, tmp_path)
         form = _bind(client, url)
-        client.put(_RULE, json=form).raise_for_status()
+        _save_push(client, form).raise_for_status()
         traces = []
         for suffix in ('b', 'c'):
             trace = _push(client, form['source_id'], payload=_MAIN | {'after': suffix * 40}).json()['trace_id']

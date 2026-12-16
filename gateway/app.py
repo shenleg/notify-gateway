@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from gateway.delivery import channels, deliveries, external_channels, nwt_admin, resend
 from gateway.ingress import sources
-from gateway.policy import notification_controls, people, rule_routes, rule_schema, targets, templates
+from gateway.policy import legacy_rules, notification_controls, people, rule_routes, rule_schema, targets, templates
 from gateway.processing import events, replay, worker
 from gateway.records import logs, overview, retention, trace
 from gateway.runtime import auth, config, development
@@ -28,7 +28,7 @@ class _Settings(BaseModel, extra='forbid', str_strip_whitespace=True):
 def create_app() -> FastAPI:
     """创建单机应用；从 GATEWAY_HOME 加载持久化状态，存储异常时启动失败。"""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=worker.lifespan)
-    store = app.state.store = Store(Path(os.getenv('GATEWAY_HOME', 'runtime')))
+    store = app.state.store = Store(Path(os.getenv('GATEWAY_HOME', 'runtime')), migrate_config=legacy_rules.migrate)
 
     # 首次读取配置也要校验已安装的外置实例，发现必须先于初始化事务。
     root = Path(os.getenv('GATEWAY_ADAPTERS', '/adapters'))
@@ -45,7 +45,6 @@ def create_app() -> FastAPI:
     store.register_config('templates', templates.validate_config)
     store.register_config('people', people.validate_config)
     store.register_config('group_chats', targets.validate_group_chats)
-    store.register_config('push_rule', rule_schema.PushRule.model_validate)
     store.register_config('rules', rule_schema.validate_config)
     store.register_config('retry_policy', deliveries.RetryPolicy.model_validate)
     store.register_config('sensitive_fields', logs.validate_config)

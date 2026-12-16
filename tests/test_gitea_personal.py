@@ -79,11 +79,12 @@ def test_configure_and_deliver_personal_examples(serve, tmp_path):
         page.get_by_label('密码', exact=True).fill(_ACCOUNT['password'])
         page.get_by_role('button', name='登录', exact=True).click()
         page.get_by_role('link', name='通知规则').click()
+        page.get_by_text('从示例创建', exact=True).click()
         examples = [('请求评审', 'data.reviewer'), ('评审批准', 'data.author'), ('评审要求修改', 'data.author'),
                     ('评审仅评论', 'data.author'), ('Issue 指派个人提醒', 'data.assignees'),
                     ('Issue 关闭个人提醒', 'data.author')]
         for i, (name, target) in enumerate(examples, 1):
-            page.get_by_label('PR 与 Issue 示例').select_option(label=name, timeout=4000)
+            page.get_by_label('选择规则示例').select_option(label=name, timeout=4000)
             card = page.get_by_role('group', name=f'第 {i} 条规则')
             expect(card.get_by_label('启用此规则')).not_to_be_checked()
             expect(card.get_by_label('动态账号字段')).to_have_value(target)

@@ -180,7 +180,20 @@ def _verify_upgrade():
     _assets_and_ready()
     _login(first=False)
     state = json.loads((_FIXTURE / 'before.json').read_text())
-    assert _config() == state['config']
+    upgraded = _config()
+    previous = state['config']
+    if upgraded != previous:
+        # 新版把旧首登推送转入规则列表；原快照须完整保留，只追加新版配置。
+        old = yaml.safe_load(previous['current']['yaml'])
+        push = old.pop('push_rule')
+        route = {'id': 'push_rule', 'enabled': True, 'source_id': push['source_id'], 'event_type': 'gitea.push',
+                 'conditions': {'all': [{'field': field, 'op': 'eq', 'value': push[field]}
+                                        for field in ('repository', 'branch')]},
+                 'channel_ids': [push['channel_id']], 'template_id': '', 'stop': False}
+        old['rules'] = [route, *old.get('rules', [])]
+        assert yaml.safe_load(upgraded['current']['yaml']) == old
+        assert upgraded['versions'][1:] == previous['versions']
+        assert _call(_ADMIN + '/rules') == old['rules']
     assert _call(_CONTROL) == [_SCOPE | {'mode': 'paused'}]
     _audit('pause')
     sent, pending = state['sent'], state['pending']

@@ -33,9 +33,8 @@ export function NotificationControls({ onSave }: { onSave: () => void }) {
     Promise.all([
       api<Option[]>('admin/sources'), api<Option[]>('admin/channels'),
       api<(Option & { event_type: string })[]>('admin/rules'),
-    ]).then(([source, channel, rule]) => setChoices({ source, channel,
-      rule: [{ id: 'push_rule', name: '首登推送规则' }, ...rule],
-      event_type: [...new Set(['gitea.push', ...rule.map(item => item.event_type)])].map(id => ({ id })),
+    ]).then(([source, channel, rule]) => setChoices({ source, channel, rule,
+      event_type: [...new Set(rule.map(item => item.event_type))].map(id => ({ id })),
     })).catch(err => setError(err.message));
   }, []);
 
