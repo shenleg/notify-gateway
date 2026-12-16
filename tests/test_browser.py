@@ -103,6 +103,8 @@ def test_admin_browses_and_downloads_matching_development_package(serve, tmp_pat
         page.get_by_label('密码', exact=True).fill(account['password'])
         page.get_by_role('button', name='登录', exact=True).click()
         page.get_by_role('link', name='开发指南').click(timeout=4000)
+        expect(page.get_by_text('# 接入通用入站 Webhook', exact=False)).to_be_visible()
+        page.get_by_role('button', name='离线开发与安装').click()
         expect(page.get_by_text('# 离线开发与安装', exact=False)).to_be_visible()
         page.get_by_role('button', name='契约测试').click()
         expect(page.get_by_text('--network none', exact=False)).to_be_visible()
@@ -124,7 +126,8 @@ def test_admin_browses_and_downloads_matching_development_package(serve, tmp_pat
             assert set(archive.namelist()) == {
                 'release.json', 'README.md', 'AGENTS.md', 'docs/adapters/contract.md', 'requirements.txt',
                 'gateway/adapter_sdk.py', 'gateway/adapter_contract.py', 'gateway/field_paths.py',
-                'docs/adapters/source-guide.md', 'GLOSSARY.md', 'docs/adapters/faq.md',
+                'docs/adapters/inbound-webhook.md', 'docs/adapters/source-guide.md',
+                'GLOSSARY.md', 'docs/adapters/faq.md',
                 'examples/sources/build/adapter.py', 'examples/sources/build/manifest.json',
                 'examples/sources/build/contract.json', 'examples/sources/build/sample.json',
                 'examples/channels/robot/adapter.py', 'examples/channels/robot/manifest.json',
@@ -136,7 +139,8 @@ def test_admin_browses_and_downloads_matching_development_package(serve, tmp_pat
             root = Path(__file__).resolve().parents[1]
             for name in ('requirements.txt', 'gateway/adapter_sdk.py', 'gateway/adapter_contract.py',
                          'gateway/field_paths.py', 'docs/adapters/contract.md',
-                         'docs/adapters/source-guide.md', 'docs/adapters/faq.md'):
+                         'docs/adapters/inbound-webhook.md', 'docs/adapters/source-guide.md',
+                         'docs/adapters/faq.md'):
                 assert archive.read(name) == (root / name).read_bytes()
             assert archive.read('GLOSSARY.md') == (root / 'docs/adapters/release/GLOSSARY.md').read_bytes()
         assert all(url.startswith(origin + '/') for url in requested)

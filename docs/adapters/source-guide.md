@@ -1,6 +1,6 @@
 # 开发来源适配器
 
-仅在通用入站 Webhook 不能表达验签、事件识别或字段转换时开发来源 Adapter。先阅读[安装指南](../../README.md)、[领域术语](../../GLOSSARY.md)和[离线契约](contract.md)。
+仅在[通用入站 Webhook](inbound-webhook.md)不能表达验签、事件识别或字段转换时开发来源 Adapter。先阅读[安装指南](../../README.md)、[领域术语](../../GLOSSARY.md)和[离线契约](contract.md)。
 
 ## 从报文到事件
 

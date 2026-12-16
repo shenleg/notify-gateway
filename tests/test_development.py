@@ -1,9 +1,13 @@
-"""验证发行指纹纳入内部子包，同时开发包仍只包含公开资料。"""
+"""验证离线开发包的公开内容、发行指纹与接入示例。"""
 
 import io
+import json
+import re
 from zipfile import ZipFile
 
 from gateway.runtime import development
+
+from test_sources import _SOURCES, _login, _records
 
 
 def test_release_fingerprint_tracks_nested_modules(monkeypatch, tmp_path):
@@ -25,3 +29,36 @@ def test_release_fingerprint_tracks_nested_modules(monkeypatch, tmp_path):
     assert updated['image_version'] != original['image_version']
     with ZipFile(io.BytesIO(package)) as archive:
         assert 'gateway/processing/worker.py' not in archive.namelist()
+
+
+def test_downloaded_inbound_webhook_guide(serve, tmp_path):
+    """用下载包里的字段映射和请求报文接收事件，验证回执与去重。"""
+    guide_path = 'docs/adapters/inbound-webhook.md'
+    with serve() as client:
+        _login(client, tmp_path)
+        version = client.get('/api/admin/development').raise_for_status().json()
+        package = client.get('/api/admin/development/package').raise_for_status().content
+        with ZipFile(io.BytesIO(package)) as archive:
+            guide = archive.read(guide_path).decode()
+        assert version['documents'][0] == {'title': '通用入站 Webhook 接入指南', 'text': guide}
+        types, fields, example_receipt = [json.loads(block) for block in re.findall(r'```json\n(.*?)\n```', guide, re.S)]
+        body = re.search(r"<<'JSON'\n(.*?)\nJSON\n", guide, re.S).group(1).encode()
+        token = 'fictional-guide-key'
+        source = client.post(_SOURCES, json={
+            'name': '指南示例', 'type': 'webhook', 'enabled': True,
+            'settings': {'auth': 'bearer', 'secret': token},
+            'mapping': {'event_id': 'event_id', 'actor': 'actor', 'occurred_at': 'occurred_at',
+                        'type_path': 'type', 'types': types, 'fields': fields},
+        }).raise_for_status().json()
+        hook = '/hooks/' + source['id']
+        headers = {'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'}
+        first = client.post(hook, content=body, headers=headers)
+        assert first.status_code == 202
+        receipt = first.json()
+        assert receipt == example_receipt | {'trace_id': receipt['trace_id']}
+        repeat = client.post(hook, content=body, headers=headers)
+        assert repeat.status_code == 202 and repeat.json() == receipt | {'duplicate': True}
+        [record] = _records(client)
+        sample = json.loads(body)
+        assert record['type'] == types[sample['type']] and record['trace_id'] == receipt['trace_id']
+        assert record['data'] == {'kind': sample['kind'], 'content': sample['content']}
