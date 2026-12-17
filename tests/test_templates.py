@@ -258,11 +258,13 @@ def test_editor_and_binding(serve, tmp_path):
         assert not received
         [copy] = yaml.safe_load((tmp_path / 'config/gateway.yaml').read_text())['templates']
         page.get_by_role('link', name='通知规则').click()
+        page.get_by_role('button', name='第 1 条规则设置：').click()
         rule = page.get_by_role('group', name='第 1 条规则', exact=True)
         expect(rule.get_by_label('规则标识')).to_have_value('push_rule')
         expect(rule.get_by_label('事件类型', exact=True)).to_have_value('gitea.push')
         rule.get_by_label('消息模板').select_option(copy['id'])
         rule.get_by_label('启用此规则').check()
+        page.get_by_role('button', name='完成编辑').click()
         page.get_by_role('button', name='保存路由规则').click()
         expect(page.get_by_role('status').get_by_text('路由规则已保存')).to_be_visible()
         second = _push(client, form['source_id'], payload=payload | {'after': 'e' * 40}).json()['trace_id']

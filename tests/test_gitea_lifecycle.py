@@ -202,18 +202,21 @@ def test_enable_assignment_in_browser(serve, tmp_path):
         expect(checkbox).not_to_be_checked()
         checkbox.check()
         card.get_by_label('启用此规则').check()
+        page.get_by_role('button', name='完成编辑').click()
         page.get_by_role('button', name='保存路由规则').click()
         expect(page.get_by_text('路由规则已保存')).to_be_visible()
         page.reload()
+        page.get_by_role('button', name='第 1 条规则设置：').click()
         expect(card.get_by_label('启用此规则')).to_be_checked()
         expect(checkbox).to_be_checked()
+        page.get_by_role('button', name='完成编辑').click()
         assert client.get(_RULES).raise_for_status().json() == [_route('gitea.issue.assigned', source, channel)]
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         trace = _send(client, source, 'issue_assign', 'assigned', _ISSUE).raise_for_status().json()['trace_id']
         _wait_task(client, trace, 'success')
         assert _ISSUE['html_url'] in received[0][2]['message']
         page.get_by_role('link', name='事件记录').click()
-        page.get_by_text('查看详情', exact=True).click()
+        page.get_by_role('button', name='查看详情：').click()
         expect(page.get_by_role('list', name='规则处理结果').get_by_text('gitea-issue-assigned · 已匹配')).to_be_visible()
         expect(page.get_by_text('当前被指派人：dave、eve')).to_be_visible()
         expect(page.get_by_text('业务字段')).to_be_visible()

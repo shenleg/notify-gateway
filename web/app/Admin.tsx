@@ -103,7 +103,8 @@ export function Admin({ username, logout }: { username: string; logout: () => vo
           }}><Icon name="logout" />退出登录</Button>
         </div>
       </header>
-      <main className="admin-page" id="admin-content" tabIndex={-1}>
+      <main className={['events', 'deliveries', 'logs'].some(id => current.id === id)
+        ? 'admin-page' : 'admin-page config-workspace'} id="admin-content" tabIndex={-1}>
         <h1>{current.label}</h1>
         {error && <p role="alert">{error}</p>}
         {saved || Page !== Settings ? <Page saved={saved} onSave={setSaved} />

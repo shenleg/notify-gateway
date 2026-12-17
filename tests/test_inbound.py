@@ -305,6 +305,7 @@ def test_browser_mapping_and_tracking(serve, tmp_path):
             rule.get_by_label('事件类型', exact=True).fill('build.failed')
             rule.get_by_role('checkbox', name='构建通知').check()
             rule.get_by_label('启用此规则').check()
+            page.get_by_role('button', name='完成编辑').click()
             page.get_by_role('button', name='保存路由规则').click()
             expect(page.get_by_text('路由规则已保存')).to_be_visible()
             receipt = _report(client, source['id'], to_users=['zhangsan', 'lisi']).raise_for_status().json()
@@ -312,7 +313,7 @@ def test_browser_mapping_and_tracking(serve, tmp_path):
             assert task['channel_id'] == channel and received[0][2]['message'] == 'build.failed · alice · change-42'
         _records(client)
         page.get_by_role('link', name='事件记录', exact=True).click()
-        page.get_by_text('查看详情').click(timeout=4000)
+        page.get_by_role('button', name='查看详情：').click(timeout=4000)
         for text in ('alice', 'bob', 'build.failed', 'CLIENT', receipt['trace_id']):
             expect(page.get_by_text(text).first).to_be_visible()
         parsed = page.locator('dl pre').filter(has_text='"recipients"')

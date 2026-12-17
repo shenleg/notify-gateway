@@ -1,4 +1,6 @@
 // 管理网关名称、通知控制、重试策略和相关审计。
+import { History, RotateCw, Settings2 } from 'lucide-react';
+import { PanelHeading } from '../../shared/ui/workspace';
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/api';
 import { NotificationControls } from './NotificationControls';
@@ -24,8 +26,8 @@ function RetrySettings({ onSave }: { onSave: () => void }) {
     api<RetryPolicy>(retryPolicyPath).then(apply).catch(err => setError(err.message));
   }, []);
 
-  return <section>
-    <h2>重试策略</h2>
+  return <section className="desk-panel">
+    <PanelHeading title="重试策略" icon={RotateCw} />
     {!error && saved === undefined && <Loading>正在读取重试策略…</Loading>}
     <form onSubmit={async event => {
       event.preventDefault();
@@ -60,9 +62,9 @@ export function Settings({ saved, onSave }: { saved: string; onSave: (name: stri
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [auditRevision, setAuditRevision] = useState(0);
-  return <>
-    <section>
-      <h2>基本设置</h2>
+  return <div className="panel-stack settings-workspace">
+    <section className="desk-panel">
+      <PanelHeading title="基本设置" icon={Settings2} />
       <form onSubmit={async event => {
         event.preventDefault();
         setBusy(true);
@@ -82,9 +84,9 @@ export function Settings({ saved, onSave }: { saved: string; onSave: (name: stri
     </section>
     <NotificationControls onSave={() => setAuditRevision(current => current + 1)} />
     <RetrySettings onSave={() => setAuditRevision(current => current + 1)} />
-    <section>
-      <h2>操作记录</h2>
+    <section className="desk-panel">
+      <PanelHeading title="操作记录" icon={History} />
       <AuditTable key={`${saved}:${auditRevision}`} />
     </section>
-  </>;
+  </div>;
 }

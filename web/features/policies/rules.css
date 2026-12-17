@@ -1,17 +1,49 @@
-/* 路由规则卡片、目标选择和排序操作。 */
-.admin .rules form { flex-direction: column; align-items: stretch; max-width: 620px; }
-.rules label { min-width: 0; }
-.rules .rule-enable { display: flex; align-items: center; gap: 10px; }
-.rule-enable input { width: 18px; min-height: 18px; }
-.rules p { margin: 14px 0 0; }
-
-.route-help { margin-block: 12px; }
-.route-help summary { color: var(--color-accent); cursor: pointer; }
-.route-help pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-.route-card, .route-channels { min-width: 0; border: 1px solid var(--color-line); border-radius: 8px; margin: 0; padding: 12px; }
-.route-card { display: grid; gap: 12px; }
-.route-card legend { padding-inline: 6px; font-weight: 600; }
-.route-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 12px; }
-.route-card textarea { font-family: var(--font-mono); }
-.route-controls { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
-.admin .route-controls label { flex: none; }
+/* 左侧规则流水线独立滚动；详情与模拟不占节点高度。 */
+.admin .rules form { @apply grid items-start gap-2.5; }
+.rule-tools { @apply mb-2; }
+.rule-tools .route-help { @apply m-0 rounded-md border border-line bg-canvas px-2.5 py-1; }
+.rule-flow-scroll { max-height: min(56dvh, 34rem); @apply overflow-auto rounded-md border border-line bg-[#f4f7f9] px-2.5 py-2.5; scrollbar-gutter: stable; }
+.rule-flow-entry { @apply mb-1 flex items-center gap-1 text-xs font-medium text-muted; }
+.rule-flow-entry svg { @apply size-4; }
+.rule-flow { @apply relative m-0 grid list-none gap-2 p-0; }
+.rule-flow::before { content: ''; @apply absolute top-0 bottom-6 left-[0.8rem] w-px bg-[#aebfc5]; }
+.rule-node { --node-state: #176046; --node-tint: #e3f3eb; @apply relative grid items-center gap-1.5; grid-template-columns: 1.65rem minmax(0, 1fr); }
+.rule-node[data-tone=off] { --node-state: #516074; --node-tint: #eaf0f4; }
+.rule-node[data-tone=stop] { --node-state: #8a550e; --node-tint: #fff1d9; }
+.rule-order { @apply z-0 grid size-[1.65rem] place-items-center rounded-full border border-line bg-surface font-mono text-[11px] text-muted; }
+.rule-node-card { @apply flex min-w-0 items-center gap-2 rounded-md border border-l-[3px] border-line bg-surface p-1.5; border-left-color: var(--node-state); }
+.rule-node-card:hover { background: #fafdfe; }
+.rule-node[data-dragging] .rule-node-card { opacity: .45; }
+.rule-node[data-drop]::after { content: ''; @apply pointer-events-none absolute right-0 left-8 h-0.5 rounded-full bg-accent; }
+.rule-node[data-drop=before]::after { top: -5px; }
+.rule-node[data-drop=after]::after { bottom: -5px; }
+.rule-grip { @apply flex cursor-grab items-center text-muted; }
+.rule-grip:active { cursor: grabbing; }
+.rule-grip svg { @apply size-4; }
+.rule-node-text { @apply grid min-w-0 flex-1 select-none; }
+.rule-node-text strong { @apply truncate text-[13px]; }
+.rule-node-text span { @apply truncate text-[11px] text-muted; }
+.rule-node-text code { color: inherit; }
+.rule-node-state { @apply inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-sm px-1.5 py-0.5 text-[11px] font-medium; color: var(--node-state); background: var(--node-tint); }
+.rule-node-state::before { content: ''; @apply size-1.5 shrink-0 rounded-full bg-current; }
+.rule-node-actions { @apply flex shrink-0 items-center gap-0.5; }
+.config-workspace .rule-node-actions button { @apply min-h-7 px-1; }
+.rule-save { @apply mt-2 flex flex-wrap items-center justify-between gap-2; }
+.rule-save span { @apply text-xs text-muted; }
+.rule-settings { @apply grid gap-3 text-sm; }
+.rule-settings-note { @apply m-0 text-xs text-muted; }
+.rule-settings .rule-enable { @apply flex items-center gap-2; }
+.rule-settings textarea { @apply font-mono; }
+.rule-settings .route-help { @apply rounded-md border border-line bg-canvas px-2.5; }
+.route-help pre { @apply whitespace-pre-wrap; overflow-wrap: anywhere; }
+.route-channels { @apply m-0 grid min-w-0 gap-2 rounded-md border border-line bg-surface p-2.5; }
+.route-channels legend { @apply px-1.5 text-xs font-semibold; }
+.route-fields { @apply grid gap-2.5; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
+.route-controls { @apply flex flex-wrap items-center gap-2; }
+.rule-settings-actions { @apply justify-between border-t border-line pt-3; }
+@media (max-width: 35rem) {
+  .rule-node-card { @apply grid gap-x-1.5 gap-y-0.5; grid-template-columns: auto minmax(0, 1fr) auto; }
+  .rule-node-state { @apply col-start-2 justify-self-start; }
+  .rule-node-actions { @apply col-start-3 row-span-2 row-start-1; }
+  .rule-node-actions .rule-node-settings > svg { display: none; }
+}

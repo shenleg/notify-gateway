@@ -6,6 +6,7 @@ import { eventOutcome, Highlight, RecordControls, RecordFilters, RecordJson, use
 import { TraceTimeline } from './TraceTimeline';
 import { Badge, Button, ListFeedback } from '../../shared/ui/controls';
 import { statusTone } from './statusTone';
+import { RecordStatus, RecordTime, RecordWorkspace } from './RecordWorkspace';
 
 type RecordEntry = {
   source_id: string; event_id: string; trace_id: string; type: string;
@@ -101,41 +102,44 @@ function EventActions({ entry, refresh }: { entry: RecordEntry; refresh: number 
 /** 返回事件列表及业务详情，无需参数；管理接口不可用时保留已加载记录并提示。 */
 export function Events() {
   const list = useRecordList<RecordEntry>('admin/events', { keepRowsOnRefresh: true });
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [timeline, setTimeline] = useState('');
   const [names, setNames] = useState<Record<string, string>>({});
   const [sourceError, setSourceError] = useState('');
-  const [selected, setSelected] = useState('');
+  const [selected, setSelected] = useState<string>();
+  const entry = list.rows?.find(row => row.trace_id === selected);
   useEffect(() => {
     api<{ id: string; name: string }[]>('admin/sources')
       .then(sources => setNames(Object.fromEntries(sources.map(source => [source.id, source.name]))))
       .catch(err => setSourceError(err.message));
   }, []);
   const error = list.error || sourceError;
-  return <section className="events">
-    <RecordFilters onApply={query => { setSelected(''); list.apply(query); }} />
-    <div className="source-heading">
-      <h2>最近接收</h2>
+  return <div className="events record-page">
+    <RecordFilters onApply={query => { setSelected(undefined); setTimeline(''); list.apply(query); }} />
+    <div className="record-toolbar">
+      <RecordControls list={{ ...list, setPage: page => { setSelected(undefined); setTimeline(''); list.setPage(page); } }} />
       <Button variant="secondary" busy={list.loading} onClick={list.refresh}>刷新事件</Button>
     </div>
-    <RecordControls list={list} />
     {error && <p role="alert">{error}</p>}
-    <ListFeedback rows={list.rows} error={list.error} loading="正在加载事件记录…" empty="暂无事件" />
-    {list.rows?.map(entry => <article key={entry.trace_id}>
-      <div className="source-heading">
-        <h3><Highlight text={entry.repository || entry.type} keyword={list.keyword} /></h3>
-        <Badge tone={statusTone(entry.outcome ?? entry.status)}>{eventOutcome[entry.outcome ?? entry.status] ?? entry.status}</Badge>
-      </div>
-      <div>{names[entry.source_id] || entry.source_id} · {entry.actor || '未知操作人'}{entry.type === 'gitea.push' && (entry.branch || entry.data.ref) && ` · ${entry.branch || entry.data.ref}`}</div>
-      <p>接收于 {new Date(entry.received_at).toLocaleString('zh-CN')} · 重复上报 {entry.duplicates} 次</p>
-      <button className="plain" onClick={() => setSelected(entry.trace_id)}>查看时间线</button>
-      {selected === entry.trace_id && <TraceTimeline path={`admin/events/${encodeURIComponent(selected)}/timeline`}
-        onClose={() => setSelected('')} />}
-      <RecordJson record={entry} keyword={list.keyword} />
-      <details open={!!expanded[entry.trace_id]} onToggle={event => {
-        const open = event.currentTarget.open;
-        setExpanded(previous => ({ ...previous, [entry.trace_id]: open }));
-      }}>
-        <summary>查看详情</summary>
+    <RecordWorkspace label="最近接收" detailTitle="事件详情" selected={entry?.trace_id}
+      onSelect={id => setSelected(id === undefined ? undefined : String(id))}
+      columns={[{ label: '接收时间', width: 'record-col-time' }, { label: '结果', width: 'record-col-status' },
+        { label: '事件源', width: 'record-col-context', className: 'record-secondary' }, { label: '仓库 / 事件类型' }]}
+      rows={list.rows?.map(row => ({ id: row.trace_id, label: `查看详情：${row.repository || row.type} ${row.trace_id}`, cells: [
+        <RecordTime value={row.received_at} />,
+        <RecordStatus tone={statusTone(row.outcome ?? row.status)}>{eventOutcome[row.outcome ?? row.status] ?? row.status}</RecordStatus>,
+        <span title={names[row.source_id] || row.source_id}>{names[row.source_id] || row.source_id}</span>,
+        <span title={row.repository || row.type}><Highlight text={row.repository || row.type} keyword={list.keyword} /></span>,
+      ] }))}
+      feedback={<ListFeedback rows={list.rows} error={list.error} loading="正在加载事件记录…" empty="暂无事件" />}
+      detail={entry && <>
+        <div className="record-detail-summary">
+          <h3><Highlight text={entry.repository || entry.type} keyword={list.keyword} /></h3>
+          <Badge tone={statusTone(entry.outcome ?? entry.status)}>{eventOutcome[entry.outcome ?? entry.status] ?? entry.status}</Badge>
+        </div>
+        <p>{names[entry.source_id] || entry.source_id} · {entry.actor || '未知操作人'}{entry.type === 'gitea.push' && (entry.branch || entry.data.ref) && ` · ${entry.branch || entry.data.ref}`}</p>
+        <p>接收于 {new Date(entry.received_at).toLocaleString('zh-CN')} · 重复上报 {entry.duplicates} 次</p>
+        <button type="button" className="plain" onClick={() => setTimeline(entry.trace_id)}>查看时间线</button>
+        <RecordJson record={entry} keyword={list.keyword} />
         <dl>
           {!entry.rule_results?.length && <><dt>处理结果</dt><dd>{entry.reason || '待处理'}</dd></>}
           <dt>事件类型</dt><dd>{entry.type}</dd>
@@ -155,8 +159,9 @@ export function Events() {
             <div>{result.reason}</div>
           </li>)}
         </ol>}
-        {expanded[entry.trace_id] && <EventActions entry={entry} refresh={list.generation} />}
-      </details>
-    </article>)}
-  </section>;
+        <EventActions entry={entry} refresh={list.generation} />
+      </>} />
+    {timeline && <TraceTimeline key={timeline} path={`admin/events/${encodeURIComponent(timeline)}/timeline`}
+      onClose={() => setTimeline('')} />}
+  </div>;
 }

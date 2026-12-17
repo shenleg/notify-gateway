@@ -1,4 +1,6 @@
 // 呈现北京日历日的事件与投递指标，并将处理器状态与渠道观测分开。
+import { Network } from 'lucide-react';
+import { PanelHeading } from '../../shared/ui/workspace';
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/api';
 import { Badge, Button, ListFeedback, Loading, type Tone } from '../../shared/ui/controls';
@@ -40,7 +42,7 @@ export function Overview() {
     return () => { active = false; };
   }, [revision]);
 
-  return <div className="overview">
+  return <div className="overview panel-stack">
     <div className="overview-toolbar">
       <div role="status" className="overview-health">
         <Badge tone={status === '就绪' ? 'success' : status === '未就绪' ? 'danger' : status ? 'warning' : 'info'}>网关：{status || '检查中'}</Badge>
@@ -57,6 +59,7 @@ export function Overview() {
     {error && <p role="alert">暂时无法读取概览，请检查网关状态后刷新。</p>}
     {!snapshot && !error && <Loading>正在读取概览…</Loading>}
     {snapshot && <>
+      <div className="overview-reading">
       <p className="overview-period">北京时间 {snapshot.time.slice(0, 10)}</p>
       <dl className="overview-metrics">
         <div><dt>今日事件</dt><dd>{snapshot.events}</dd></div>
@@ -65,9 +68,10 @@ export function Overview() {
         <div><dt>今日投递失败</dt><dd>{snapshot.failed}</dd></div>
         <div><dt>积压任务</dt><dd>{snapshot.backlog}</dd><dd className="overview-note">含跨日与待重试</dd></div>
       </dl>
+      </div>
       {snapshot.held > 0 && <p>恢复后待核对：{snapshot.held} 项，不会自动投递。</p>}
-      <section aria-labelledby="overview-channels">
-        <h2 id="overview-channels">渠道状态</h2>
+      <section className="desk-panel" aria-labelledby="overview-channels">
+        <PanelHeading title="渠道状态" id="overview-channels" icon={Network} />
         {snapshot.channels.length > 0 && <div className="table-scroll" role="region" aria-label="渠道状态表" tabIndex={0}><table className="overview-channels">
           <thead><tr><th scope="col">渠道</th><th scope="col">状态</th><th scope="col">最近正式投递</th></tr></thead>
           <tbody>{snapshot.channels.map(channel => <tr key={channel.id}>

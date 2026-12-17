@@ -6,6 +6,13 @@ import { TraceTimeline } from './TraceTimeline';
 import { Badge, Button, ListFeedback } from '../../shared/ui/controls';
 import { ConfirmDialog } from '../../shared/ui/overlays';
 import { statusTone } from './statusTone';
+import { RecordStatus, RecordTime, RecordWorkspace } from './RecordWorkspace';
+
+function displayStatus(task: Delivery) {
+  return task.status === 'pending' && task.control_mode === 'paused' ? 'paused' : task.status;
+}
+
+function statusLabel(status: string) { return status === 'paused' ? '已暂停' : outcomes[status] || status; }
 
 type Delivery = {
   trace_id: string; notification_id: string; delivery_id: string; channel_id: string; address: string;
@@ -30,6 +37,7 @@ const unavailable: Record<string, string> = {
 /** 显示全部最近任务或 traceId 对应的事件任务；revision 变化时刷新，失败时就地提示。 */
 export function DeliveryRecords({ traceId, revision }: { traceId?: string; revision?: string }) {
   const [timeline, setTimeline] = useState('');
+  const [detailId, setDetailId] = useState<string>();
   const list = useRecordList<Delivery>('admin/deliveries', { paged: !traceId,
     fixedQuery: traceId ? new URLSearchParams({ trace_id: traceId }).toString() : '', revision });
   const { rows: tasks, error: loadError, refresh } = list;
@@ -71,37 +79,16 @@ export function DeliveryRecords({ traceId, revision }: { traceId?: string; revis
     setResult(undefined);
     setError('');
     setTimeline('');
+    setDetailId(undefined);
     list.apply(query);
   }
 
-  return <div className="delivery-records">
-    {!traceId && <>
-      <RecordFilters onApply={applyFilters} />
-      <RecordControls list={{ ...list, setPage: page => { setSelected([]); list.setPage(page); } }} />
-    </>}
-    <div className="resend-actions">
-      {!traceId && <Button variant="secondary" busy={list.loading} disabled={busy} onClick={() => {
-        setError(''); refresh();
-      }}>刷新投递记录</Button>}
-      {tasks && (traceId
-        ? <Button busy={busy} disabled={!!loadError || !eligible.length} onClick={() => void resend({ trace_id: traceId })}>补发此事件失败项</Button>
-        : <Button busy={busy} disabled={!!loadError || !chosen.length} onClick={() => void resend({ delivery_ids: chosen })}>补发选中项</Button>)}
-      {!!tasks?.length && <span>可补发 {eligible.length} 项{!traceId && ` · 已选 ${chosen.length} 项`}</span>}
-    </div>
-    {result && <p role="status">已安排 {result.queued.length} 项补发，跳过 {result.skipped.length} 项。
-      {result.skipped.length > 0 && ` ${[...new Set(result.skipped.map(item => unavailable[item.reason] || '状态已变更'))].join('、')}。`}
-    </p>}
-    {(error || loadError) && <p role="alert">{error || loadError}</p>}
-    <ListFeedback rows={tasks} error={loadError} loading="正在加载投递记录…"
-      empty={traceId ? '此事件未产生投递任务，无法补发。' : '暂无投递任务。'} />
-    <ConfirmDialog open={!!recovery} title="再次尝试投递？" confirm="确认再次尝试"
-      onClose={() => setRecovery(undefined)} onConfirm={() => { if (recovery) void retryRecovery(recovery); }}>
-      投递标识：<code>{recovery?.delivery_id}</code>。原机可能已发送，请先核对接收端记录。
-    </ConfirmDialog>
-    {tasks?.map(task => <div key={task.delivery_id} className="delivery">
-      <h3 className="delivery-heading">投递任务{' · '}<Badge tone={statusTone(task.status === 'pending' && task.control_mode === 'paused' ? 'paused' : task.status)}>
-        {task.status === 'pending' && task.control_mode === 'paused' ? '已暂停' : (outcomes[task.status] || task.status)}
-      </Badge></h3>
+  const detailTask = tasks?.find(task => task.delivery_id === detailId);
+  const feedback = <ListFeedback rows={tasks} error={loadError} loading="正在加载投递记录…"
+    empty={traceId ? '此事件未产生投递任务，无法补发。' : '暂无投递任务。'} />;
+  function renderTask(task: Delivery) {
+    return <div key={task.delivery_id} className="delivery">
+      <h3 className="delivery-heading">投递任务{' · '}<Badge tone={statusTone(displayStatus(task))}>{statusLabel(displayStatus(task))}</Badge></h3>
       {task.cancellation_reason && <p>{task.cancellation_reason}</p>}
       {task.control_mode === 'paused' && task.next_retry_at && <p>重试已暂停</p>}
       {task.recovery_status && <p>备份时：{outcomes[task.recovery_status] || task.recovery_status}。</p>}
@@ -110,21 +97,11 @@ export function DeliveryRecords({ traceId, revision }: { traceId?: string; revis
         <button className="plain" disabled={busy || !!loadError || task.control_mode === 'closed' || task.resend_blocked_reason === 'nwt_receipt_check'} onClick={() => setRecovery(task)}>再次尝试此任务</button>
       </>}
       <div className="resend-actions">
-        {!traceId && <label className="resend-choice">
-          <input type="checkbox" aria-label={`选择投递任务 ${task.delivery_id}`}
-            disabled={busy || !!loadError || task.resend_blocked_reason !== null} checked={chosen.includes(task.delivery_id)}
-            onChange={event => setSelected(event.target.checked ? [...chosen, task.delivery_id]
-              : chosen.filter(id => id !== task.delivery_id))} />选择任务
-        </label>}
         {task.resend_blocked_reason === null
           ? <button className="plain" disabled={busy || !!loadError} onClick={() => void resend({ delivery_ids: [task.delivery_id] })}>补发此任务</button>
           : <small>{unavailable[task.resend_blocked_reason] || '当前状态'}，不可补发</small>}
+        {!traceId && <button type="button" className="plain" onClick={() => setTimeline(task.delivery_id)}>查看时间线</button>}
       </div>
-      {!traceId && <>
-        <button className="plain" onClick={() => setTimeline(task.delivery_id)}>查看时间线</button>
-        {timeline === task.delivery_id && <TraceTimeline path={`admin/deliveries/${encodeURIComponent(timeline)}/timeline`}
-          onClose={() => setTimeline('')} />}
-      </>}
       <dl>
         {!traceId && <><dt>追踪 ID</dt><dd>{task.trace_id}</dd></>}
         <dt>通知标识</dt><dd>{task.notification_id}</dd>
@@ -154,6 +131,53 @@ export function DeliveryRecords({ traceId, revision }: { traceId?: string; revis
           <li key={i}>{member.skipped ? '已跳过' : member.submitted ? '已提交' : '未提交'}；
             {member.transport_acknowledged ? '传输已确认' : '传输未确认'}{member.has_error && '；有错误'}</li>)}</ol>}
       </details>}</div>)}
-    </div>)}
+    </div>;
+  }
+
+  return <div className={`delivery-records${traceId ? '' : ' record-page'}`}>
+    {!traceId && <>
+      <RecordFilters onApply={applyFilters} />
+      <div className="record-toolbar">
+        <RecordControls list={{ ...list, setPage: page => { setSelected([]); setDetailId(undefined); list.setPage(page); } }} />
+        <Button variant="secondary" busy={list.loading} disabled={busy} onClick={() => {
+          setError(''); refresh();
+        }}>刷新投递记录</Button>
+      </div>
+    </>}
+    <div className="resend-actions">
+      {tasks && (traceId
+        ? <Button busy={busy} disabled={!!loadError || !eligible.length} onClick={() => void resend({ trace_id: traceId })}>补发此事件失败项</Button>
+        : <Button busy={busy} disabled={!!loadError || !chosen.length} onClick={() => void resend({ delivery_ids: chosen })}>补发选中项</Button>)}
+      {!!tasks?.length && <span>可补发 {eligible.length} 项{!traceId && ` · 已选 ${chosen.length} 项`}</span>}
+    </div>
+    {result && <p role="status">已安排 {result.queued.length} 项补发，跳过 {result.skipped.length} 项。
+      {result.skipped.length > 0 && ` ${[...new Set(result.skipped.map(item => unavailable[item.reason] || '状态已变更'))].join('、')}。`}
+    </p>}
+    {(error || loadError) && <p role="alert">{error || loadError}</p>}
+    <ConfirmDialog open={!!recovery} title="再次尝试投递？" confirm="确认再次尝试"
+      onClose={() => setRecovery(undefined)} onConfirm={() => { if (recovery) void retryRecovery(recovery); }}>
+      投递标识：<code>{recovery?.delivery_id}</code>。原机可能已发送，请先核对接收端记录。
+    </ConfirmDialog>
+    {traceId ? <>{feedback}{tasks?.map(renderTask)}</> : <RecordWorkspace label="投递任务列表" detailTitle="投递详情"
+      selected={detailTask?.delivery_id} onSelect={id => setDetailId(id === undefined ? undefined : String(id))}
+      columns={[{ label: '选', width: 'record-col-open' }, { label: '创建时间', width: 'record-col-time' },
+        { label: '状态', width: 'record-col-status' }, { label: '投递渠道', width: 'record-col-context', className: 'record-secondary' },
+        { label: '通知目标 / 消息' }]}
+      rows={tasks?.map(task => {
+        const target = task.target_id || task.address;
+        const subject = task.subject || task.message;
+        return { id: task.delivery_id, label: `查看详情：${task.delivery_id}`, cells: [
+          <input type="checkbox" aria-label={`选择投递任务 ${task.delivery_id}`}
+            disabled={busy || !!loadError || task.resend_blocked_reason !== null} checked={chosen.includes(task.delivery_id)}
+            onChange={event => setSelected(event.target.checked ? [...chosen, task.delivery_id]
+              : chosen.filter(id => id !== task.delivery_id))} />,
+          <RecordTime value={task.created_at} />,
+          <RecordStatus tone={statusTone(displayStatus(task))}>{statusLabel(displayStatus(task))}</RecordStatus>,
+          <span title={task.channel_id}>{task.channel_id}</span>,
+          <span title={`${target} · ${subject}`}><Highlight text={`${target} · ${subject}`} keyword={list.keyword} /></span>,
+        ] };
+      })} feedback={feedback} detail={detailTask && renderTask(detailTask)} />}
+    {timeline && <TraceTimeline key={timeline} path={`admin/deliveries/${encodeURIComponent(timeline)}/timeline`}
+      onClose={() => setTimeline('')} />}
   </div>;
 }

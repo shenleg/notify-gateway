@@ -1,4 +1,6 @@
 // 管理内置及外置投递渠道实例；编辑目标与测试目标分开，凭据只在提交时读取。
+import { Mail, MessageSquare, Network, Pencil, Plus } from 'lucide-react';
+import { CatalogRow, ChoiceBar, PanelHeading } from '../../shared/ui/workspace';
 import { useEffect, useState } from 'react';
 import { AdapterFields, readAdapterSettings, type Manifest } from '../../shared/adapters/AdapterForm';
 import { api } from '../../shared/api/api';
@@ -50,15 +52,13 @@ const emptySmtp: Channel = { id: '', type: 'smtp', name: '', host: '', port: 587
 /** 按类型呈现渠道管理界面；无参数，子页面处理请求错误。 */
 export function Channels() {
   const [kind, setKind] = useState<'webhook' | 'nwt'>('webhook');
-  return <>
-    <div className="log-toolbar">
-      <div role="group" aria-label="渠道类型">
-        <button aria-pressed={kind === 'webhook'} onClick={() => setKind('webhook')}>出站 Webhook 与外置渠道</button>
-        <button aria-pressed={kind === 'nwt'} onClick={() => setKind('nwt')}>内网通</button>
-      </div>
-    </div>
+  return <div className="panel-stack">
+    <ChoiceBar label="渠道类型" value={kind} onChange={setKind} choices={[
+      { value: 'webhook', label: '出站 Webhook 与外置渠道', icon: Network },
+      { value: 'nwt', label: '内网通', icon: MessageSquare },
+    ]} />
     {kind === 'nwt' ? <NwtChannels /> : <StandardChannels />}
-  </>;
+  </div>;
 }
 
 function StandardChannels() {
@@ -101,14 +101,12 @@ function StandardChannels() {
   const endpoint = (item: Channel) => item.type === 'smtp'
     ? `${item.host}:${item.port}` : item.url ?? item.settings?.address;
 
-  return <section className="channels">
-    <div className="channel-row">
-      <h2>渠道实例</h2>
-      {!editing && <div className="channel-actions">
-        <button disabled={busy} onClick={() => edit(empty)}>新增 Webhook</button>
-        <Button variant="secondary" disabled={busy} onClick={() => edit(emptySmtp)}>新增 SMTP</Button>
-      </div>}
-    </div>
+  return <section className="desk-panel channels">
+    <PanelHeading icon={Network} title={editing ? (editing.id ? '编辑渠道' : '新增渠道') : '渠道实例'}
+      actions={!editing && <>
+        <Button disabled={busy} onClick={() => edit(empty)}><Plus aria-hidden="true" />新增 Webhook</Button>
+        <Button variant="secondary" disabled={busy} onClick={() => edit(emptySmtp)}><Mail aria-hidden="true" />新增 SMTP</Button>
+      </>} />
     {!editing && catalog.adapters.map(adapter => <div className="channel-row" key={adapter.id}>
       <div>{adapter.name} · {adapter.version}</div>
       <button disabled={busy} onClick={() => edit({ id: '', name: '', type: adapter.id, enabled: false })}>
@@ -211,15 +209,13 @@ function StandardChannels() {
     </form> : <>
       {busy && !channels.length && <Loading>正在读取投递渠道…</Loading>}
       {!busy && !error && !channels.length && <Empty>尚未配置投递渠道。</Empty>}
-      {channels.map(channel => <div key={channel.id} className="channel-row">
-        <div><div className="channel-name"><strong>{channel.name}</strong>
-          <Badge tone={!available(channel) ? 'warning' : channel.enabled ? 'success' : 'neutral'}>
-            {!available(channel) ? '适配器不可用' : channel.enabled ? '已启用' : '已停用'}</Badge></div>
-          <div>{endpoint(channel)}{channel.type === 'smtp' && ' · SMTP'}{channel.type === 'webhook' && ` · ${authNames[(channel.auth ?? 'none') as keyof typeof authNames]}`}</div>
-        </div>
-        <button className="plain" aria-label={`编辑${channel.name}`} disabled={busy || !available(channel)}
-          onClick={() => edit(channel)}>编辑</button>
-      </div>)}
+      <div className="catalog-list">{channels.map(channel => <CatalogRow key={channel.id} title={channel.name}
+        icon={channel.type === 'smtp' ? Mail : Network}
+        status={<Badge tone={!available(channel) ? 'warning' : channel.enabled ? 'success' : 'neutral'}>
+          {!available(channel) ? '适配器不可用' : channel.enabled ? '已启用' : '已停用'}</Badge>}
+        description={<><code>{endpoint(channel)}</code>{channel.type === 'smtp' && ' · SMTP'}{channel.type === 'webhook' && ` · ${authNames[(channel.auth ?? 'none') as keyof typeof authNames]}`}</>}
+        actions={<Button variant="secondary" aria-label={`编辑${channel.name}`} disabled={busy || !available(channel)}
+          onClick={() => edit(channel)}><Pencil aria-hidden="true" />编辑</Button>} />)}</div>
       {channels.length > 0 && <form className="channel-test" onSubmit={event => {
         event.preventDefault();
         if (!target) return;
@@ -240,7 +236,7 @@ function StandardChannels() {
           onChange={event => setAddress(event.target.value)} /></label>}
         <Button busy={busy} disabled={!target || (smtpTarget && !address.trim())}>发送测试消息</Button>
       </form>}
-      {tests.length > 0 && <div aria-live="polite">
+      {tests.length > 0 && <div aria-live="polite" className="panel-inset">
         <h3>测试记录</h3>
         {tests.map(test => <div key={test.id} className="channel-row">
           <div>{test.name} · {new Date(test.time).toLocaleString('zh-CN')}</div>

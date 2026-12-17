@@ -1,4 +1,6 @@
 // 管理各范围的运行状态，并在关闭前确认实际待取消任务数。
+import { SlidersHorizontal } from 'lucide-react';
+import { PanelHeading } from '../../shared/ui/workspace';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../shared/api/api';
 import { Badge, Button, Loading } from '../../shared/ui/controls';
@@ -53,8 +55,8 @@ export function NotificationControls({ onSave }: { onSave: () => void }) {
     finally { setBusy(false); setPreview(undefined); }
   }
 
-  return <section aria-labelledby="notification-controls-heading">
-    <h2 id="notification-controls-heading">通知控制</h2>
+  return <section className="desk-panel" aria-labelledby="notification-controls-heading">
+    <PanelHeading title="通知控制" id="notification-controls-heading" icon={SlidersHorizontal} />
     <div className="control-fields">
       <label>范围<select value={scope} disabled={busy} onChange={event => {
         setScope(event.target.value as Scope); setKey(''); setPreview(undefined); setNotice(''); setError('');

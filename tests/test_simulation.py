@@ -129,8 +129,10 @@ def test_preview_editors_in_browser(serve, tmp_path):
         page.get_by_label('密码', exact=True).fill(_ACCOUNT['password'])
         page.get_by_role('button', name='登录', exact=True).click()
         page.get_by_role('link', name='通知规则').click()
+        page.get_by_role('button', name='第 1 条规则设置：').click()
         page.get_by_label('规则标识').fill('unsaved')
         page.get_by_label('启用此规则').check()
+        page.get_by_role('button', name='完成编辑').click()
         page.get_by_label('模拟数据').select_option(trace, timeout=4000)
         page.get_by_role('button', name='模拟规则').click()
         result = page.get_by_role('region', name='模拟结果')
@@ -146,7 +148,9 @@ def test_preview_editors_in_browser(serve, tmp_path):
         expect(page.get_by_text('测试发送成功')).to_be_visible()
         assert not first and len(second) == 1 and '修复启动' in second[-1][2]['message']
         # 目标已选过，编辑后必须撤下旧结果，不能继续发送旧草稿。
+        page.get_by_role('button', name='第 1 条规则设置：').click()
         page.get_by_label('规则标识').fill('edited-after-preview')
+        page.get_by_role('button', name='完成编辑').click()
         expect(result).to_have_count(0)
         expect(send).to_have_count(0)
         assert not first and len(second) == 1
@@ -156,7 +160,9 @@ def test_preview_editors_in_browser(serve, tmp_path):
         simulate = page.get_by_role('button', name='模拟规则')
         simulate.click()
         expect(simulate).to_have_attribute('aria-busy', 'true')
+        page.get_by_role('button', name='第 1 条规则设置：').click()
         page.get_by_label('组合条件（JSON）').fill('{"field":"branch","op":"eq","value":"main"}')
+        page.get_by_role('button', name='完成编辑').click()
         with page.expect_response(lambda response: response.url.endswith(_SIMULATE)) as completed:
             pending[0].continue_()
         assert completed.value.json()['tasks']

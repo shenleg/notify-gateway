@@ -6,6 +6,7 @@
 @import '../features/directory/people.css' layer(components);
 @import '../features/sources/sources.css' layer(components);
 @import '../features/records/trace.css' layer(components);
+@import '../features/records/workspace.css' layer(components);
 @import '../features/policies/templates.css' layer(components);
 @import '../features/overview/overview.css' layer(components);
 @import '../features/logs/logs.css' layer(components);
@@ -13,6 +14,7 @@
 @import '../features/development/development.css' layer(components);
 @import '../features/settings/settings.css' layer(components);
 @import '../features/policies/rules.css' layer(components);
+@import '../shared/ui/workspace.css' layer(components);
 @source './';
 @source '../features';
 @source '../shared';

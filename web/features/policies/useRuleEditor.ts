@@ -48,25 +48,31 @@ export function useOrderedRules(initial: Route[], templates: RuleTemplate[], cha
   }
 
   function add() {
-    edit([...routes, { ...emptyRoute, conditions: '', key: sequence.current++ }]);
+    const key = sequence.current++;
+    edit([...routes, { ...emptyRoute, conditions: '', key }]);
+    return key;
   }
 
   function addExample(example: RuleTemplate & { event_type: string }) {
     let id = example.id;
     for (let suffix = 2; routes.some(route => route.id === id); suffix++) id = `${example.id}-${suffix}`;
+    const key = sequence.current++;
     edit([...routes, { ...emptyRoute, id, event_type: example.event_type, template_id: example.id,
       conditions: JSON.stringify(example.rule_example?.conditions ?? { field: 'repository', op: 'eq', value: '组织名/仓库名' }, null, 2),
       targets: example.target_field ? [{ kind: 'dynamic_person', field: example.target_field, include_actor: false }] : undefined,
-      key: sequence.current++ }]);
+      key }]);
+    return key;
   }
 
   function remove(key: number) {
     edit(routes.filter(route => route.key !== key));
   }
 
-  function move(index: number, offset: number) {
+  function move(from: number, to: number) {
+    if (from === to || !routes[from] || !routes[to]) return;
     const next = [...routes];
-    [next[index], next[index + offset]] = [next[index + offset], next[index]];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
     edit(next);
   }
 
@@ -89,14 +95,15 @@ export function useOrderedRules(initial: Route[], templates: RuleTemplate[], cha
 
   function choicesFor(route: Draft) {
     const channelType = templates.find(template => template.id === route.template_id)?.channel_type;
+    const selected = channels.filter(channel => route.channel_ids.includes(channel.id));
     return {
       templates: templates.filter(template => !template.event_type || route.event_type === template.event_type),
       // 已选渠道即使不符合新模板也须留在界面上，方便管理员主动取消。
       channels: channels.filter(channel => !channelType || channel.type === channelType || route.channel_ids.includes(channel.id)),
       channelType,
-      showTargets: !!route.targets?.length || channels.some(channel =>
-        ['smtp', 'nwt'].includes(channel.type) && route.channel_ids.includes(channel.id)),
-      allowGroup: channels.some(channel => channel.type === 'nwt' && route.channel_ids.includes(channel.id)),
+      fixedChannels: selected.filter(channel => channel.type !== 'smtp' && channel.type !== 'nwt'),
+      usesPeople: selected.some(channel => channel.type === 'smtp' || channel.type === 'nwt'),
+      allowGroup: selected.some(channel => channel.type === 'nwt'),
     };
   }
 
@@ -112,6 +119,10 @@ export function useOrderedRules(initial: Route[], templates: RuleTemplate[], cha
     setError('');
     setBusy(true);
     try {
+      const incomplete = routes.findIndex(route => !route.id.trim() || !route.source_id || !route.event_type.trim() ||
+        route.targets?.some(target => !(target.kind === 'fixed_person' ? target.person_id
+          : target.kind === 'group_chat' ? target.alias : target.field.trim())));
+      if (incomplete !== -1) throw new Error(`第 ${incomplete + 1} 条规则：请打开设置并填写必填字段`);
       await saveRules(readRules());
       setNotice('路由规则已保存');
     } catch (err) { setError((err as Error).message); }

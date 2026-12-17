@@ -1,6 +1,5 @@
-/* YAML 编辑与历史版本对照。 */
-.config-bar { @apply flex flex-wrap items-center gap-3; }
-.config-bar strong { @apply mr-auto; }
-.config label { @apply my-3; }
-.config textarea { @apply font-mono; height: 36svh; tab-size: 2; }
-.config textarea[readonly] { @apply my-3; }
+/* 生效配置和历史版本各自独立，编辑区使用深色代码表面。 */
+.config label { @apply my-2.5; }
+.config textarea { height: 48svh; tab-size: 2; }
+.config textarea[readonly] { @apply my-2.5; }
+.config p { @apply mb-2 text-xs; }

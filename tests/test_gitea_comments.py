@@ -81,6 +81,7 @@ def test_comment_example_in_browser(serve, tmp_path):
             card.get_by_label('规则来源').select_option(source)
             card.get_by_label('组合条件（JSON）').fill('{"field":"repository","op":"eq","value":"lab/game"}')
             card.get_by_role('checkbox', name='邮件').check()
+            page.get_by_role('button', name='完成编辑').click()
         save = page.get_by_role('button', name='保存路由规则')
         save.click()
         expect(page.get_by_text('路由规则已保存')).to_be_visible()
@@ -88,14 +89,16 @@ def test_comment_example_in_browser(serve, tmp_path):
         assert _records(client)[0]['status'] == 'unmatched'
         assert not received
         for index in (1, 2):
+            page.get_by_role('button', name=f'第 {index} 条规则设置：').click()
             page.get_by_role('group', name=f'第 {index} 条规则').get_by_label('启用此规则').check()
+            page.get_by_role('button', name='完成编辑').click()
         save.click()
         expect(page.get_by_text('路由规则已保存')).to_be_visible()
         page.reload()
-        checkboxes = page.get_by_label('启用此规则', exact=True)
-        expect(checkboxes).to_have_count(2)
-        for checkbox in checkboxes.all():
-            expect(checkbox).to_be_checked()
+        for index in (1, 2):
+            page.get_by_role('button', name=f'第 {index} 条规则设置：').click()
+            expect(page.get_by_label('启用此规则', exact=True)).to_be_checked()
+            page.get_by_role('button', name='完成编辑').click()
         rules = client.get('/api/admin/rules').raise_for_status().json()
         config = (tmp_path / 'config/gateway.yaml').read_text()
         audit = client.get('/api/admin/audit').raise_for_status()
@@ -144,6 +147,7 @@ def test_comment_example_in_browser(serve, tmp_path):
         review_card.get_by_label('组合条件（JSON）').fill('{"field":"repository","op":"eq","value":"lab/game"}')
         review_card.get_by_role('checkbox', name='邮件').check()
         review_card.get_by_label('启用此规则').check()
+        page.get_by_role('button', name='完成编辑').click()
         with page.expect_response(lambda response: response.request.method == 'PUT' and
                                   response.url.endswith('/api/admin/rules')) as saved:
             save.click()

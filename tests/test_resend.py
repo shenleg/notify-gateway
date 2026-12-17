@@ -107,15 +107,14 @@ def test_resend_from_event_and_delivery_pages(serve, tmp_path):
         page.get_by_label('密码', exact=True).fill(_ACCOUNT['password'])
         page.get_by_role('button', name='登录', exact=True).click()
         page.get_by_role('link', name='事件记录').click()
-        summaries = page.get_by_text('查看详情', exact=True)
+        summaries = page.get_by_role('button', name='查看详情：')
         expect(summaries).to_have_count(2)
-        for summary in summaries.all():
-            summary.click()
-        no_tasks = page.locator('article').filter(has_text=filtered)
-        expect(no_tasks.get_by_text('此事件未产生投递任务，无法补发。')).to_be_visible()
+        page.get_by_role('button', name=filtered).click()
+        event = page.get_by_role('complementary', name='事件详情')
+        expect(event.get_by_text('此事件未产生投递任务，无法补发。')).to_be_visible()
         assert client.post(_RESEND, json={'trace_id': filtered}).raise_for_status().json() == {
             'queued': [], 'skipped': []}
-        event = page.locator('article').filter(has_text=trace)
+        page.get_by_role('button', name=trace).click()
         code = 202
         event.get_by_role('button', name='补发此事件失败项').click()
         expect(event.get_by_role('status').filter(has_text='已安排 1 项补发')).to_be_visible()
@@ -137,7 +136,8 @@ def test_resend_from_event_and_delivery_pages(serve, tmp_path):
             page.get_by_role('checkbox', name=f"选择投递任务 {task['delivery_id']}").check()
         page.get_by_role('button', name='补发选中项').click()
         expect(page.get_by_role('status').filter(has_text='已安排 2 项补发')).to_be_visible()
-        last = page.locator('.delivery').filter(has_text=failed[-1]['delivery_id'])
+        page.get_by_role('button', name=failed[-1]['delivery_id']).click()
+        last = page.get_by_role('complementary', name='投递详情')
         last.get_by_role('button', name='补发此任务').click()
         expect(page.get_by_role('status').filter(has_text='已安排 1 项补发')).to_be_visible()
         for task in failed:

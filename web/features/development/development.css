@@ -1,3 +1,10 @@
-/* 发行版本与文档正文。 */
-.development-version dd { @apply mb-2; }
-.development-document { @apply m-0 whitespace-pre-wrap; overflow-wrap: anywhere; }
+/* 开发包校验信息与文档阅读区，窄屏从目录进入正文。 */
+.development-version { @apply grid gap-x-3 gap-y-1 text-xs; grid-template-columns: max-content minmax(0, 1fr); }
+.development-version dt { @apply text-muted; }
+.development-version dd { @apply m-0 min-w-0; }
+.development-reader { @apply grid min-w-0 items-start gap-2.5; grid-template-columns: minmax(9rem, 12rem) minmax(0, 1fr); }
+.development-document { @apply m-0 max-h-[65dvh] border px-3.5 py-3 leading-relaxed whitespace-pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 52rem) {
+  .development-reader { grid-template-columns: minmax(0, 1fr); }
+  .config-workspace .development-reader .workspace-choices.is-vertical { @apply flex-row; }
+}

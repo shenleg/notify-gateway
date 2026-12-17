@@ -92,6 +92,7 @@ def test_configure_and_deliver_personal_examples(serve, tmp_path):
             card.get_by_label('规则来源').select_option(source)
             card.get_by_label('组合条件（JSON）').fill('{"field":"repository","op":"eq","value":"lab/game"}')
             card.get_by_role('checkbox', name='邮件').check()
+            page.get_by_role('button', name='完成编辑').click()
         save = page.get_by_role('button', name='保存路由规则')
         save.click()
         expect(page.get_by_text('路由规则已保存')).to_be_visible()
@@ -100,10 +101,13 @@ def test_configure_and_deliver_personal_examples(serve, tmp_path):
         assert _records(client)[0]['status'] == 'unmatched' and not received
 
         for i in range(1, len(examples) + 1):
+            page.get_by_role('button', name=f'第 {i} 条规则设置：').click()
             page.get_by_role('group', name=f'第 {i} 条规则').get_by_label('启用此规则').check()
+            page.get_by_role('button', name='完成编辑').click()
         save.click()
         expect(page.get_by_text('路由规则已保存')).to_be_visible()
         page.reload()
+        page.get_by_role('button', name='第 1 条规则设置：').click()
         expect(page.get_by_role('group', name='第 1 条规则').get_by_label('启用此规则')).to_be_checked()
         config = (tmp_path / 'config/gateway.yaml').read_text()
         rules = client.get('/api/admin/rules').raise_for_status().json()

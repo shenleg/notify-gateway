@@ -1,4 +1,6 @@
 // 管理受信 nwtweb 实例及明确指定的测试目标，显示脱敏的连接与传输证据。
+import { Activity, MessageSquare, Pencil, Plus } from 'lucide-react';
+import { CatalogRow, PanelHeading } from '../../shared/ui/workspace';
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/api';
 import { Badge, Button, Empty, Loading } from '../../shared/ui/controls';
@@ -62,11 +64,9 @@ export function NwtChannels() {
     setEditing(item);
   }
 
-  return <section className="channels nwt-channels">
-    <div className="channel-row">
-      <h2>内网通</h2>
-      {!editing && <button disabled={busy} onClick={() => edit(fresh)}>新增内网通</button>}
-    </div>
+  return <section className="desk-panel channels nwt-channels">
+    <PanelHeading title={editing ? (editing.id ? '编辑内网通' : '新增内网通') : '内网通'} icon={MessageSquare}
+      actions={!editing && <Button disabled={busy} onClick={() => edit(fresh)}><Plus aria-hidden="true" />新增内网通</Button>} />
     {error && <p role="alert">{error}</p>}
     {editing ? <form onSubmit={event => {
       event.preventDefault();
@@ -94,18 +94,16 @@ export function NwtChannels() {
     </form> : <>
       {busy && !instances.length && <Loading>正在读取内网通实例…</Loading>}
       {!busy && !error && !instances.length && <Empty>尚未配置内网通实例。</Empty>}
-      {instances.map(item => <div className="channel-row" key={item.id}>
-        <div><div className="channel-name"><strong>{item.name}</strong>
-          <Badge tone={item.enabled ? 'success' : 'neutral'}>{item.enabled ? '已启用' : '已停用'}</Badge></div>
-          <div>{item.url}</div></div>
-        <div className="channel-actions">
-          <button className="plain" aria-label={`编辑${item.name}`} disabled={busy} onClick={() => edit(item)}>编辑</button>
-          <button className="plain" disabled={busy} onClick={() => void run(async () => {
+      <div className="catalog-list">{instances.map(item => <CatalogRow key={item.id} title={item.name} icon={MessageSquare}
+        status={<Badge tone={item.enabled ? 'success' : 'neutral'}>{item.enabled ? '已启用' : '已停用'}</Badge>}
+        description={<code>{item.url}</code>}
+        actions={<>
+          <Button variant="secondary" aria-label={`编辑${item.name}`} disabled={busy} onClick={() => edit(item)}><Pencil aria-hidden="true" />编辑</Button>
+          <Button variant="ghost" disabled={busy} onClick={() => void run(async () => {
             await api(`${endpoint}/${item.id}/health`, 'POST');
             await loadChecks();
-          })}>检查连接</button>
-        </div>
-      </div>)}
+          })}><Activity aria-hidden="true" />检查连接</Button>
+        </>} />)}</div>
       {instances.some(item => item.enabled) && <form onSubmit={event => {
         event.preventDefault();
         if (busy || !instance || !kind || !target.trim() || !bytes || bytes > maxBytes) return;
@@ -133,7 +131,7 @@ export function NwtChannels() {
           发送测试消息
         </Button></div>
       </form>}
-      {checks.length > 0 && <div aria-live="polite">
+      {checks.length > 0 && <div aria-live="polite" className="panel-inset">
         <h3>检查记录</h3>
         {checks.map(({ id, name, time, kind, result }) => <div className="channel-row" key={id}>
           <div>{name} · {kindLabel[kind]} · #{id}<div>{new Date(time).toLocaleString('zh-CN')}</div></div>

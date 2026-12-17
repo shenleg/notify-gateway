@@ -1,15 +1,12 @@
-/* 事件源接入卡片和事件详情；长 URL、引用和标识可在窄屏内换行。 */
-:is(.sources, .events) article { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--color-line); overflow-wrap: anywhere; }
+/* 事件源接入与实例清单；事件记录保留原有局部文字节奏。 */
 :is(.sources, .events) p { margin: 6px 0; }
 :is(.sources, .events) summary { color: var(--color-accent); cursor: pointer; padding: 6px 0; }
-.source-heading { display: flex; gap: 16px; align-items: center; }
-.source-heading :is(h2, h3) { margin: 0 auto 0 0; overflow-wrap: anywhere; }
-.source-heading h3 { font-size: 16px; }
-.source-heading .badge { flex: none; }
-.source-heading { flex-wrap: wrap; }
-.sources label { min-width: 0; }
 .sources { overflow-wrap: anywhere; }
-.admin form.adapter-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); align-items: end; margin-top: 12px; }
+.source-setup { @apply grid min-w-0 items-start gap-3; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); }
+.sources .catalog-body p { margin: 0; }
+.sources .panel-heading p { margin: 2px 0 0; }
+.sources form { @apply gap-2; }
+.admin form.adapter-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); align-items: end; margin-top: 12px; }
 .adapter-form small { font-weight: 400; color: var(--color-muted); }
 :is(.sources, .events) pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .sources details > div { margin-block: 8px; }

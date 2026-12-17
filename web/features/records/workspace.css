@@ -1,0 +1,98 @@
+/* 三个运行记录页的浅色密集列表、深色详情和紧凑查询控件。 */
+.admin-page:has(> .record-page) { @apply pt-4; }
+.admin-page:has(> .record-page) > h1 { @apply mb-3 text-2xl; }
+.record-page { --record-line: #dde3ed; --record-night: #171b27; --record-night-line: #374052; --record-night-ink: #e9edf7; --record-night-muted: #b4bfd2; @apply mb-4 min-w-0; }
+.record-page button:not(.record-icon) { @apply min-h-7 gap-1.5 px-2.5 py-1 text-xs; }
+.record-page button svg { @apply size-3.5; }
+.record-tabs { @apply mb-2 flex gap-4 border-b; border-color: var(--record-line); }
+.record-tabs button.plain { @apply rounded-none border-x-0 border-t-0 border-b-2 border-transparent px-1 text-muted; }
+.record-tabs button.plain[aria-pressed=true] { @apply text-ink; border-color: #6554bd; }
+.record-query-bar { @apply flex flex-wrap items-center gap-1.5; }
+.record-query-bar .record-search { @apply flex min-w-32 flex-1 items-center gap-1.5 rounded-md border bg-surface pl-2 text-muted; border-color: var(--record-line); }
+.record-search svg { @apply size-3.5 shrink-0; }
+.record-page .record-search input[type=search] { @apply min-h-7 border-0 bg-transparent py-1 pr-2 pl-0 text-xs; }
+.record-search:focus-within { outline: 2px solid #6554bd; outline-offset: 1px; }
+.record-search input:focus-visible { outline: none; }
+.record-quick-range { @apply flex flex-wrap items-center gap-1; }
+.record-page .record-filters { @apply mb-2 gap-2; }
+.record-page .record-filter-fields { @apply gap-x-3 gap-y-2 rounded-md border bg-surface p-2.5 text-xs; border-color: var(--record-line); }
+.record-page .record-filter-fields :is(input, select) { @apply min-h-8 px-2 py-1 text-xs; }
+.record-toolbar { @apply flex flex-wrap items-center justify-between gap-x-3 gap-y-1; }
+.record-page .record-controls { @apply my-1.5 gap-1.5 text-xs text-muted; }
+.record-page > .resend-actions { @apply mb-2 gap-2 text-xs text-muted; }
+.record-workspace { @apply grid min-w-0 rounded-md border bg-surface; border-color: var(--record-line); grid-template-columns: minmax(0, 1.9fr) minmax(17rem, 1fr); }
+.record-list { @apply min-w-0 overflow-auto rounded-l-md; min-height: 14rem; height: clamp(23rem, 60dvh, 42rem); scrollbar-width: thin; }
+.record-list:focus-visible { outline-offset: -2px; }
+.record-list table { @apply table-fixed; }
+.record-list :is(th, td) { @apply truncate border-b px-2 py-0 align-middle; border-color: var(--record-line); }
+.record-list th { @apply sticky top-0 z-10 h-7 text-xs; background: #f2f4f8; }
+.record-list td { @apply h-[27px] text-xs; }
+.logs .record-list td { @apply h-[25px]; }
+.record-list tr[data-selected] td { background: #eeebfa; }
+.record-list tr[data-selected] td:first-child { box-shadow: inset 2px 0 #7564c9; }
+.record-list tbody tr { cursor: pointer; }
+.record-list :is(time, code) { @apply font-mono text-[11px] text-muted; }
+.record-list td input[type=checkbox] { @apply block; }
+.record-list :is(.loading-state, .empty-state) { @apply mx-2 text-xs; }
+.record-col-open { width: 2.1rem; }
+.record-col-time { width: 5rem; }
+.record-col-status { width: 7rem; }
+.record-col-log-status { width: 4.5rem; }
+.record-col-method { width: 4.2rem; }
+.record-col-context { width: 6.7rem; }
+.record-icon.plain { @apply grid size-5 min-h-0 place-items-center rounded-sm p-0 text-current; }
+.record-icon:focus-visible { outline-offset: 0; }
+.record-status { @apply inline-flex max-w-full items-center gap-1.5 whitespace-nowrap text-[11px] font-medium text-muted; }
+.record-status::before { content: ''; @apply size-1.5 shrink-0 rounded-full bg-current; }
+.record-status[data-tone=success] { color: #1a6852; }
+.record-status[data-tone=warning] { color: #80500c; }
+.record-status[data-tone=danger] { color: #ad2e4c; }
+.record-status[data-tone=info] { color: #315e97; }
+.record-inspector { @apply flex min-w-0 flex-col rounded-r-md border-l; height: clamp(23rem, 60dvh, 42rem); background: var(--record-night); color: var(--record-night-ink); border-color: var(--record-night-line); }
+.record-inspector > header { @apply flex h-9 shrink-0 items-center justify-between gap-2 border-b px-3; border-color: var(--record-night-line); }
+.record-inspector > header h2 { @apply m-0 flex items-center gap-2 text-sm; }
+.record-inspector > header button:hover:not(:disabled) { background: #353c50; }
+.record-inspector-body { @apply min-h-0 flex-1 overflow-auto p-3 text-xs; overflow-wrap: anywhere; scrollbar-width: thin; }
+.record-inspector-empty { @apply py-5 text-center; }
+.record-inspector-body :is(p, small) { color: var(--record-night-muted); }
+.record-inspector-body [role=alert] { @apply text-[#ffc0c6]; background: #362631; border-color: #774653; }
+.record-inspector-body .record-status { color: var(--record-night-muted); }
+.record-inspector-body .record-status[data-tone=success] { color: #87d3bf; }
+.record-inspector-body .record-status[data-tone=warning] { color: #f5c476; }
+.record-inspector-body .record-status[data-tone=danger] { color: #ff9eb0; }
+.record-inspector-body :is(summary, code, a, button.plain) { color: #bcd2ff; }
+.record-inspector-body button.plain:hover:not(:disabled) { background: #30384d; }
+.record-inspector-body button[data-variant=secondary] { background: #252c3e; color: var(--record-night-ink); border-color: var(--record-night-line); }
+.record-inspector-body pre { @apply max-w-full border p-2.5 text-xs; background: #111520; color: #d8e3f9; border-color: var(--record-night-line); }
+.record-inspector-body :is(p, dl, .record-json) { @apply mb-2; }
+.record-inspector-body :is(.delivery, .rule-results) { @apply my-2; }
+.admin-page .record-inspector-body section { @apply mb-2 rounded-md border p-2; background: #212736; border-color: var(--record-night-line); }
+.record-page .record-inspector-body dl { @apply gap-x-2 gap-y-1 text-xs; }
+.record-page .record-inspector-body dt { color: var(--record-night-muted); }
+.record-inspector-body .delivery-records .delivery { border-color: var(--record-night-line); }
+.record-inspector-body :is(.loading-state, .empty-state) { background: #22283a; color: var(--record-night-muted); border-color: var(--record-night-line); }
+.delivery-records.record-page .record-inspector-body > .delivery { @apply m-0 border-0 p-0; }
+.record-detail-summary { @apply mb-2 flex flex-wrap items-start justify-between gap-2; }
+.record-detail-summary h3 { @apply m-0 text-sm; }
+.record-log-meta { @apply flex items-center justify-between gap-2 font-mono; }
+.record-log-summary { @apply my-2 border-y py-2; border-color: var(--record-night-line); }
+.record-log-summary p { @apply mt-1 mb-0; white-space: pre-wrap; }
+.record-inspector-body .record-json h3 { @apply inline pr-2 text-xs; }
+.record-page mark { background: #f9e398; color: #372a1a; }
+
+@media (max-width: 60rem) {
+  .record-workspace { grid-template-columns: minmax(0, 1fr); }
+  .record-list { @apply rounded-t-md rounded-bl-none; height: clamp(14rem, 40dvh, 23rem); }
+  .record-inspector { @apply h-auto rounded-b-md rounded-tr-none border-t border-l-0; }
+  .record-inspector-body { max-height: 55dvh; }
+}
+@media (max-width: 32rem) {
+  .record-list :is(th,td) { @apply px-1; }
+  .record-col-time { width: 4rem; }
+  .record-col-status { width: 5.4rem; }
+  .record-col-context { width: 4.25rem; }
+  .record-col-log-status, .record-col-method { width: 3.3rem; }
+  .record-col-open { width: 1.6rem; }
+  .record-list td .record-status { @apply gap-1; }
+  .record-list .record-secondary, .record-list col.record-secondary { display: none; }
+}

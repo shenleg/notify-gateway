@@ -234,6 +234,7 @@ def test_smtp_browser(serve, tmp_path):
         page.get_by_role('button', name='添加动态人员').click()
         page.get_by_label('动态账号字段').fill('data.reviewers')
         page.get_by_label('包含操作人').check()
+        page.get_by_role('button', name='完成编辑').click()
         page.get_by_role('button', name='保存路由规则').click()
         expect(page.get_by_text('路由规则已保存', exact=True)).to_be_visible()
         expected = [{'kind': 'fixed_person', 'person_id': person_id},
@@ -241,6 +242,7 @@ def test_smtp_browser(serve, tmp_path):
         assert yaml.safe_load((tmp_path / 'config/gateway.yaml').read_text())['rules'][0]['targets'] == expected
         assert client.get('/api/admin/rules').raise_for_status().json()[0]['targets'] == expected
         page.reload()
+        page.get_by_role('button', name='第 1 条规则设置：').click()
         expect(page.get_by_label('固定人员')).to_have_value(person_id)
         expect(page.get_by_label('包含操作人')).to_be_checked()
         browser.close()

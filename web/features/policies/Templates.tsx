@@ -1,4 +1,6 @@
 // 共用服务端渲染结果，编辑草稿不覆盖内置模板或触发投递。
+import { CopyPlus, Eye, FileText } from 'lucide-react';
+import { PanelHeading } from '../../shared/ui/workspace';
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/api';
 import { TestSend } from './TestSend';
@@ -56,8 +58,8 @@ function PreviewPane({ draft, sample, changeSample, samples, history, library, i
     return () => { disposed = true; window.clearTimeout(timer); };
   }, [draft, sample, example]);
   const fields = example ?? (historical?.trace === sample ? historical.fields : undefined);
-  return <section className="template-preview">
-    <h2>实时预览</h2>
+  return <section className="desk-panel template-preview">
+    <PanelHeading title="实时预览" icon={Eye} />
     <label>预览数据<select value={sample} onChange={e => changeSample(e.target.value)}>
       <optgroup label="示例事件">{Object.keys(samples).map(id => <option key={id} value={id}>
         示例 · {library.find(t => t.id === id)?.name}
@@ -68,7 +70,7 @@ function PreviewPane({ draft, sample, changeSample, samples, history, library, i
     </select></label>
     <div aria-live="polite">
       {error && <p role="alert">{error}</p>}
-      {messages && kinds.map(kind => <div className="template-result" key={kind}>
+      {messages && kinds.map(kind => <div className="template-result workspace-code" key={kind}>
         <h3>{channels[kind]}</h3>
         {kind === 'smtp' && <strong>{messages.smtp.subject}</strong>}
         <div>{messages[kind].body}</div>
@@ -120,8 +122,9 @@ export function Templates() {
   }, []);
   if (!selected) return error ? <p role="alert">{error}</p> : <Loading>正在读取消息模板…</Loading>;
   const locked = selected.builtin || busy;
-  return <div className="templates">
-    <section>
+  return <div className="templates workspace-split">
+    <section className="desk-panel">
+      <PanelHeading title="模板编辑" icon={FileText} />
       <div className="template-picker">
         <label>模板库<select value={selected.id} disabled={busy} onChange={e => {
           const item = library.find(t => t.id === e.target.value)!;
@@ -132,7 +135,7 @@ export function Templates() {
           {library.map(t => <option key={t.id} value={t.id}>{t.builtin ? '内置' : '自定义'} · {t.name}</option>)}
         </select></label>
         {selected.id && <Button type="button" variant="secondary" disabled={busy} onClick={() =>
-          open({ ...selected, ...draft, name: name.slice(0, 59) + ' 副本', id: '', builtin: false })}>创建副本</Button>}
+          open({ ...selected, ...draft, name: name.slice(0, 59) + ' 副本', id: '', builtin: false })}><CopyPlus aria-hidden="true" />创建副本</Button>}
       </div>
       <form onChange={() => { setSaved(false); setError(''); }} onSubmit={async e => {
         e.preventDefault();
@@ -151,7 +154,7 @@ export function Templates() {
           onChange={e => setName(e.target.value)} /></label>}
         <div className="template-field">
           <label htmlFor="template-body">通用正文</label>
-          <textarea id="template-body" rows={5} value={draft.body} readOnly={locked} required
+          <textarea className="workspace-code" id="template-body" rows={5} value={draft.body} readOnly={locked} required
             onChange={e => setDraft({ ...draft, body: e.target.value })} />
         </div>
         <details><summary>模板语法</summary>

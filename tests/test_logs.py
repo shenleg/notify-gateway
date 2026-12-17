@@ -185,7 +185,7 @@ def test_live_logs_in_browser(serve, tmp_path):
         page.get_by_label('密码', exact=True).fill(_ACCOUNT['password'])
         page.get_by_role('button', name='登录', exact=True).click()
         page.get_by_role('link', name='日志查询').click(timeout=4000)
-        stream = page.get_by_role('log')
+        stream = page.get_by_role('region', name='系统日志')
         expect(stream.get_by_text('网关启动')).to_be_visible()
         _storage_outage(client, tmp_path)
         faults = stream.get_by_text('OperationalError')
@@ -291,56 +291,45 @@ def test_log_categories_share_filtered_pagination_and_exports(serve, tmp_path):
         assert client.get('/api/admin/logs/system/export').status_code == 401
 
 
-def test_log_layout_keeps_levels_and_expanded_json_readable(serve, tmp_path):
-    """级别不拆字，操作和访问日志展开 JSON 时使用整张表的宽度。"""
+def test_log_layout_keeps_dense_rows_and_independent_inspector(serve, tmp_path):
+    """日志点选不撑开或滚动列表，窄屏详情仍有完整宽度并可回到选中行。"""
     with serve() as client, sync_playwright() as playwright:
         _login(client, tmp_path)
+        for _ in range(25):
+            client.get('/health/live').raise_for_status()
         browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
-        page = browser.new_page(viewport={'width': 1440, 'height': 900})
+        page = browser.new_page(viewport={'width': 1440, 'height': 900},
+                                permissions=['clipboard-read', 'clipboard-write'])
         url = str(client.base_url).rstrip('/')
         page.context.add_cookies([{'name': 'session', 'value': client.cookies['session'], 'url': url}])
         page.goto(url + '/#logs')
-        level = page.get_by_role('log').get_by_text('INFO', exact=True).first
-        expect(level).to_be_visible()
-        issues = []
-        for width in (1440, 390):
-            page.set_viewport_size({'width': width, 'height': 900})
-            if not level.evaluate('''el => {
-                const range = document.createRange();
-                range.selectNodeContents(el.lastChild);
-                return range.getClientRects().length === 1;
-            }'''):
-                issues.append(f'{width}px: INFO 被拆成多行')
-        for category, region in (('操作日志', '操作记录表'), ('访问日志', '访问日志表')):
+        inspector = page.get_by_role('complementary', name='日志详情')
+        for category, region in (('系统日志', '系统日志'), ('操作日志', '操作记录'), ('访问日志', '访问日志')):
+            page.get_by_role('button', name=category, exact=True).click()
+            listing = page.get_by_role('region', name=region, exact=True)
+            row = listing.locator('tbody tr').first
+            expect(row).to_be_visible()
+            assert row.bounding_box()['height'] <= 26
+            opener = row.get_by_role('button', name='查看日志详情')
             for width in (1440, 390):
                 page.set_viewport_size({'width': width, 'height': 900})
-                page.get_by_role('button', name=category, exact=True).click()
-                table = page.get_by_role('region', name=region).get_by_role('table')
-                disclosure = table.get_by_text('记录 JSON', exact=True).first
-                disclosure.click()
-                pre = table.locator('pre:visible')
-                expect(pre).to_contain_text('"id"')
-                expect(table.get_by_role('button', name='复制 JSON').first).to_be_visible()
-                if not pre.evaluate("""el => {
-                    const table = el.closest('table');
-                    const cell = el.closest('td');
-                    return cell.offsetWidth === table.offsetWidth &&
-                        el.offsetWidth >= table.parentElement.clientWidth * 0.85;
-                }"""):
-                    issues.append(f'{width}px: {category} JSON 被限制在单列')
-                if not table.get_by_role('columnheader', name='时间').evaluate(
-                    "el => el.offsetWidth <= 12 * parseFloat(getComputedStyle(document.documentElement).fontSize)"
-                ):
-                    issues.append(f'{width}px: {category} 时间列占宽过大')
-                if width == 390:
-                    assert pre.evaluate("""el => {
-                        const scroller = el.closest('.log-table');
-                        scroller.scrollLeft = scroller.scrollWidth;
-                        const detail = el.getBoundingClientRect(), viewport = scroller.getBoundingClientRect();
-                        return detail.left >= viewport.left && detail.right <= viewport.right;
-                    }""")
-                disclosure.click()
-                expect(pre).to_have_count(0)
+                if category == '系统日志':
+                    level = row.get_by_text('INFO', exact=True)
+                    expect(level).to_be_visible()
+                    assert level.evaluate("el => el.getBoundingClientRect().height < 18")
+                elif category == '访问日志':
+                    listing.evaluate('el => { el.scrollTop = 150; }')
+                    opener = listing.locator('tbody tr').nth(11).get_by_role('button', name='查看日志详情')
+                before = listing.evaluate('el => [el.scrollTop, el.scrollHeight]')
+                opener.click()
+                expect(inspector.locator('pre')).to_contain_text('"id"')
+                expect(opener).to_have_attribute('aria-pressed', 'true')
+                assert listing.evaluate('el => [el.scrollTop, el.scrollHeight]') == before
+                assert inspector.locator('pre').evaluate('el => el.offsetWidth > 240')
+                inspector.get_by_role('button', name='复制 JSON').click()
+                expect(inspector.get_by_role('status')).to_have_text('已复制')
+                inspector.get_by_role('button', name='关闭详情').click()
+                expect(inspector.locator('pre')).to_have_count(0)
+                expect(opener).to_be_focused()
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         browser.close()
-        assert not issues, '\n'.join(issues)

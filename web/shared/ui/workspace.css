@@ -1,0 +1,64 @@
+/* 配置工作台：浅色清单、统一表单节奏与用于代码的深色表面。 */
+.admin-page.config-workspace {
+  --desk-line: var(--color-line);
+  --desk-code: #171b27;
+  @apply pt-4;
+}
+.config-workspace > h1 { @apply mb-3 text-2xl; }
+.config-workspace section { @apply mb-0 min-w-0 rounded-md border bg-surface p-0; border-color: var(--desk-line); }
+.config-workspace :is(button, .workspace-link) { @apply min-h-8 gap-1.5 px-2.5 py-1.5 text-xs; }
+.config-workspace :is(button, .workspace-link) svg { @apply size-3.5 shrink-0; }
+.config-workspace label { @apply gap-1 text-xs font-medium; }
+.config-workspace :is(input:not([type=checkbox],[type=radio]), select, textarea) { @apply min-h-8 px-2.5 py-1.5 text-[13px]; border-color: #b8c7ce; }
+.config-workspace :is(input[type=password], input[type=url]) { @apply font-mono; }
+.config-workspace :is(form, fieldset, .catalog-identity) { @apply min-w-0; }
+.config-workspace :is(.empty-state, .loading-state) { @apply mx-0 my-2 px-3 py-2.5 text-xs; }
+.config-workspace :is(a, button, summary, input, select, textarea):focus-visible { outline-offset: 2px; }
+.config-workspace .badge { @apply text-[11px]; }
+.config-workspace :is(td, th) { @apply px-3 py-2 align-middle text-xs; }
+.config-workspace .table-scroll { @apply rounded-[5px]; }
+.config-workspace .panel-stack { @apply grid min-w-0 gap-3; }
+.config-workspace .desk-panel { @apply p-3.5 sm:p-4; }
+.panel-heading { @apply mb-3 flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-line pb-2.5; }
+.panel-heading-title { @apply flex min-w-0 items-start gap-2; }
+.panel-heading-title h2 { @apply m-0 text-sm font-semibold; }
+.panel-heading-title p { @apply m-0 mt-0.5 text-xs leading-relaxed; }
+.panel-heading-icon { @apply grid size-6 shrink-0 place-items-center rounded-sm bg-canvas text-accent; }
+.panel-heading-icon svg { @apply size-3.5; }
+.panel-heading-actions, .catalog-actions { @apply flex min-w-0 flex-wrap items-center gap-1.5; }
+.catalog-list .catalog-row { @apply m-0 border-t-0 border-b border-line px-0 py-2.5; }
+.catalog-list .catalog-row:last-child { @apply border-b-0; }
+.catalog-header { @apply flex min-w-0 flex-wrap items-start gap-2; }
+.catalog-icon { @apply grid size-8 shrink-0 place-items-center rounded-md border border-line bg-canvas text-accent; }
+.catalog-icon svg { @apply size-4; }
+.catalog-identity { @apply flex-1; }
+.catalog-name { @apply flex flex-wrap items-center gap-x-2 gap-y-1; }
+.catalog-name h3 { @apply m-0 text-[13px] font-semibold; overflow-wrap: anywhere; }
+.catalog-description { @apply mt-0.5 text-xs text-muted; overflow-wrap: anywhere; }
+.catalog-description code { color: inherit; }
+.catalog-body { @apply mt-2 ml-10 grid gap-1.5 text-xs text-muted; overflow-wrap: anywhere; }
+.catalog-body p { @apply m-0; }
+.catalog-body summary, .config-workspace .route-help summary { @apply py-1 text-xs; }
+.config-workspace .workspace-choices { @apply flex min-w-0 flex-wrap gap-1 border-b border-line; }
+.config-workspace .workspace-choices button.plain { @apply rounded-none border-x-0 border-t-0 border-b-2 border-transparent text-muted; }
+.config-workspace .workspace-choices button[aria-pressed=true] { @apply border-accent bg-[#e7f1f2] text-ink; }
+.config-workspace .workspace-choices.is-vertical { @apply flex-col gap-1 border-0; }
+.config-workspace .workspace-choices.is-vertical button { @apply justify-start rounded-sm border border-transparent text-left; }
+.config-workspace .workspace-choices.is-vertical button[aria-pressed=true] { @apply border-[#c2dfe1]; }
+.config-workspace .workspace-link { @apply inline-flex items-center justify-center rounded-md border border-line bg-surface font-semibold text-ink no-underline; }
+.config-workspace .workspace-link:hover { @apply bg-canvas; }
+.config-workspace .workspace-code { @apply font-mono text-xs; background: var(--desk-code); border-color: #3a4658; color: #e2e9f5; color-scheme: dark; }
+.config-workspace .workspace-code::placeholder { color: #a9b6cc; }
+.config-workspace .workspace-code :is(h3, code) { color: #b6c7e1; }
+.config-workspace .workspace-code ::selection, .config-workspace .workspace-code::selection { background: #405877; color: #fff; }
+.config-workspace .workspace-split { @apply grid min-w-0 items-start gap-3; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
+.config-workspace .panel-inset { @apply mt-3 border-t border-line pt-3; }
+.config-workspace .panel-inset > h3 { @apply mb-2 text-[13px]; }
+@media (max-width: 61rem) {
+  .config-workspace .workspace-split { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 34rem) {
+  .config-workspace .desk-panel { @apply p-2.5; }
+  .catalog-body { @apply ml-0; }
+  .catalog-actions { @apply w-full; }
+}

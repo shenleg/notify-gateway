@@ -1,4 +1,6 @@
 // 人员目录按实例维护来源账号，用历史事件的操作人核对当前归属，不产生投递。
+import { Pencil, Plus, Search, Users, UserRound } from 'lucide-react';
+import { CatalogRow, PanelHeading } from '../../shared/ui/workspace';
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/api';
 import { Button, Empty, Loading } from '../../shared/ui/controls';
@@ -24,7 +26,7 @@ function PersonForm({ initial, names, save, cancel, busy }: {
     setDraft({ ...draft, accounts: accounts.map((item, i) => i === index ? { ...item, ...patch } : item) });
   }
   return <form className="person-editor" onSubmit={event => { event.preventDefault(); save(draft); }}>
-    <h2>{initial.id ? '编辑人员' : '新增人员'}</h2>
+    <PanelHeading title={initial.id ? '编辑人员' : '新增人员'} icon={UserRound} />
     <div className="person-fields">
       <label>姓名<input required maxLength={64} value={draft.name} disabled={busy}
         onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
@@ -105,9 +107,9 @@ export function People() {
     finally { setBusy(false); }
   }
 
-  return <div className="people">
-    <section>
-      <h2>核对操作人</h2>
+  return <div className="people panel-stack">
+    <section className="desk-panel">
+      <PanelHeading title="核对操作人" icon={Search} />
       <div className="person-fields">
         <label>历史事件<select aria-label="历史事件" value={trace} disabled={busy || !!editing}
           onChange={e => { setTrace(e.target.value); setResult(undefined); }}>
@@ -127,19 +129,21 @@ export function People() {
           </>}
       </div>}
     </section>
-    <section>
+    <section className="desk-panel">
       {editing ? <PersonForm initial={editing} names={names} busy={busy} save={save}
         cancel={() => { setEditing(undefined); setError(''); }} /> : <>
-        <div className="person-actions"><h2>人员列表</h2><button disabled={busy} onClick={() => create()}>新增人员</button></div>
+        <PanelHeading title="人员列表" icon={Users}
+          actions={<Button disabled={busy} onClick={() => create()}><Plus aria-hidden="true" />新增人员</Button>} />
         {!people.length && busy && !error && <Loading>正在读取人员目录…</Loading>}
         {!people.length && !busy && !error && <Empty>暂无人员，可新增人员并关联事件源账号。</Empty>}
-        {people.map(person => <article key={person.id}>
-          <strong>{person.name}</strong>
-          <div>{person.accounts.length ? person.accounts.map(item => <div key={JSON.stringify(item)}>
-            {names[item.source_id] || item.source_id} · {item.account}</div>) : '未关联来源账号'}</div>
-          {contacts(person)}
-          <button className="plain" disabled={busy} onClick={() => { setError(''); setEditing(person); }}>编辑</button>
-        </article>)}
+        <div className="catalog-list">{people.map(person => <CatalogRow key={person.id} title={person.name} icon={UserRound}
+          description={<div className="person-contacts">
+            <div>{person.accounts.length ? person.accounts.map(item => <div key={JSON.stringify(item)}>
+              {names[item.source_id] || item.source_id} · {item.account}</div>) : '未关联来源账号'}</div>
+            {contacts(person)}
+          </div>}
+          actions={<Button variant="secondary" disabled={busy} onClick={() => { setError(''); setEditing(person); }}>
+            <Pencil aria-hidden="true" />编辑</Button>} />)}</div>
       </>}
       {error && <p role="alert">{error}</p>}
     </section>

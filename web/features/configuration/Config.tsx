@@ -1,4 +1,6 @@
 // 管理生效的普通配置；历史只读，保存和回滚都带上管理员看到的版本号。
+import { Download, FileCode2, History, RefreshCw } from 'lucide-react';
+import { PanelHeading } from '../../shared/ui/workspace';
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/api';
 import { Button, Loading } from '../../shared/ui/controls';
@@ -43,17 +45,17 @@ export function Config({ onSave }: { onSave: (name: string) => void }) {
   }
   useEffect(() => { void run(() => load('refresh')); }, []);
 
-  return <div className="config">
-    <section>
-      <div className="config-bar">
-        <strong>{current && `生效版本 ${current.version}`}</strong>
-        <button className="plain" disabled={busy} onClick={() => run(() => load('refresh'))}>刷新配置</button>
-        <a href="/api/admin/config/export" download>导出 YAML</a>
-      </div>
+  return <div className="config workspace-split">
+    <section className="desk-panel">
+      <PanelHeading title="生效配置" icon={FileCode2} description={current && `生效版本 ${current.version}`}
+        actions={<>
+          <Button variant="secondary" disabled={busy} onClick={() => run(() => load('refresh'))}><RefreshCw aria-hidden="true" />刷新配置</Button>
+          <a className="workspace-link" href="/api/admin/config/export" download><Download aria-hidden="true" />导出 YAML</a>
+        </>} />
       {current?.error && <p role="alert">宿主机修改未生效：{current.error}</p>}
       {busy && !notice && <Loading>{current ? '正在处理配置…' : '正在读取配置…'}</Loading>}
       <label>高级 YAML 编辑器
-        <textarea spellCheck={false} disabled={busy || !current} value={draft} onChange={event => {
+        <textarea className="workspace-code" spellCheck={false} disabled={busy || !current} value={draft} onChange={event => {
           setDraft(event.target.value);
           setError('');
           setNotice('');
@@ -66,7 +68,8 @@ export function Config({ onSave }: { onSave: (name: string) => void }) {
       <Button disabled={busy || !current || (!current.error && draft === current.yaml)}
         onClick={() => run(() => load('save'))}>保存配置</Button>
     </section>
-    <section>
+    <section className="desk-panel">
+      <PanelHeading title="版本历史" icon={History} />
       <label>历史版本
         <select disabled={busy} value={preview?.version ?? ''} onChange={event => {
           const selected = event.target.value;
@@ -78,7 +81,7 @@ export function Config({ onSave }: { onSave: (name: string) => void }) {
         </select>
       </label>
       {preview && <>
-        <textarea aria-label="历史配置" spellCheck={false} readOnly value={preview.yaml} />
+        <textarea className="workspace-code" aria-label="历史配置" spellCheck={false} readOnly value={preview.yaml} />
         <Button variant="secondary" disabled={busy} onClick={() => setConfirm(true)}>回滚到此版本</Button>
         <ConfirmDialog open={confirm} title="回滚配置？" confirm="确认回滚"
           onClose={() => setConfirm(false)} onConfirm={() => void run(() => load('rollback'))}>

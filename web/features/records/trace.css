@@ -15,7 +15,6 @@
 .record-filter-fields input { min-width: 0; width: 100%; }
 .record-json { min-width: 0; }
 .record-json pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24rem; overflow: auto; }
-.system-stream > div > .record-json { grid-column: 1 / -1; }
 .delivery-heading { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem; }
 .trace-timeline dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .5rem 1rem; }
 .trace-timeline dt { color: var(--color-muted); }
@@ -27,5 +26,3 @@
 .delivery-records .delivery { margin-top: 16px; border-left: 3px solid var(--color-line); padding-left: 14px; }
 .delivery-records .delivery-message { white-space: pre-wrap; }
 .resend-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
-.resend-actions .resend-choice { display: flex; align-items: center; flex: none; }
-.resend-choice input { width: 18px; min-height: 18px; }

@@ -276,7 +276,7 @@ def test_dynamic_form_and_tracking(serve, tmp_path, install):
         receipt = _report(client, source['id']).raise_for_status().json()
         _records(client)
         page.get_by_role('link', name='事件记录', exact=True).click()
-        page.get_by_text('查看详情').click(timeout=4000)
+        page.get_by_role('button', name='查看详情：').click(timeout=4000)
         expect(page.get_by_text(receipt['trace_id'], exact=True)).to_be_visible()
         expect(page.get_by_text('qa-updated', exact=False)).to_be_visible()
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')

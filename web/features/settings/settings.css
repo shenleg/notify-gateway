@@ -1,4 +1,6 @@
-/* 配置范围、当前状态和相关动作按同一节奏排列。 */
-.control-fields { @apply mb-3 grid max-w-xl grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-4; }
+/* 当前范围、通知操作、网关基础配置和审计表。 */
+.control-fields { @apply mb-2.5 grid max-w-2xl grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-2.5; }
 .control-actions { @apply flex flex-wrap gap-2; }
-.control-actions + p { @apply mt-3; }
+.control-actions + p { @apply mt-2.5; }
+.settings-workspace form { @apply max-w-2xl gap-2; }
+.settings-workspace small { @apply mt-2; }

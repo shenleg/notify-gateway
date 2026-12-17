@@ -284,11 +284,14 @@ def test_rule_and_trace_in_browser(serve, tmp_path):
         conditions.fill(json.dumps(rule['conditions']))
         card.get_by_role('checkbox', name='研发', exact=True).check()
         enabled.check()
+        page.get_by_role('button', name='完成编辑').click()
         page.get_by_role('button', name='保存路由规则').click()
         expect(page.get_by_text('路由规则已保存')).to_be_visible()
         assert yaml.safe_load((tmp_path / 'config/gateway.yaml').read_text())['rules'] == [rule]
         page.reload()
+        page.get_by_role('button', name='第 1 条规则设置：').click()
         expect(enabled).to_be_checked()
+        page.get_by_role('button', name='完成编辑').click()
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         trace = _push(client, form['source_id'], payload=_MAIN).raise_for_status().json()['trace_id']
         task = _wait_task(client, trace, 'permanent')
@@ -297,7 +300,7 @@ def test_rule_and_trace_in_browser(serve, tmp_path):
         assert len(received) == 2 and received[1][2]['message'] == '通知网关测试消息'
         assert _records(client) == events and client.get(_DELIVERIES).json() == [task]
         page.get_by_role('link', name='事件记录').click()
-        page.get_by_text('查看详情', exact=True).click()
+        page.get_by_role('button', name='查看详情：').click()
         for text in (trace, received[0][2]['notification_id'], received[0][2]['delivery_id'], url,
                      'gitea-push · 已匹配', 'HTTP 400', '修复启动'):
             expect(page.get_by_text(text)).to_be_visible()

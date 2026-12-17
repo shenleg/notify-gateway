@@ -237,6 +237,7 @@ def test_download_to_offline_external_delivery(tmp_path):
             assert 'build.failed' in delivery['message']
             assert client.get(f'/api/admin/deliveries/{delivery_id}/timeline').raise_for_status().json() == timeline
             page.get_by_role('link', name='投递记录', exact=True).click()
+            page.get_by_role('button', name=delivery_id).click()
             page.get_by_role('button', name='查看时间线').click()
             section = page.get_by_role('region', name='处理时间线')
             expect(section.get_by_text(trace_id, exact=True)).to_be_visible()

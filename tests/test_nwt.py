@@ -510,11 +510,13 @@ def test_browser_group_directory_rule_and_partial_disposition(serve, tmp_path):
         page.get_by_role('button', name='添加群聊目标').click()
         page.get_by_label('群聊别名').select_option('team')
         page.get_by_label('启用此规则').check()
+        page.get_by_role('button', name='完成编辑').click()
         page.get_by_role('button', name='保存路由规则').click()
         expect(page.get_by_text('路由规则已保存')).to_be_visible()
         trace = _push(client, source).raise_for_status().json()['trace_id']
         _settled(client, trace, 1)
         page.get_by_role('link', name='投递记录', exact=True).click()
+        page.get_by_role('button', name='查看详情：').click()
         expect(page.get_by_role('heading', name='投递任务 · 群聊部分提交')).to_be_visible()
         expect(page.get_by_text('请先核对收件侧，不可补发')).to_be_visible()
         expect(page.get_by_text('browser-group-id', exact=True)).to_be_visible()

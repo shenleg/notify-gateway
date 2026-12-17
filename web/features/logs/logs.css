@@ -1,36 +1,6 @@
-/* 分类切换、访问记录和系统日志流。 */
-.log-toolbar { @apply mb-4 flex flex-wrap items-center justify-between gap-2; }
-.log-toolbar [role=group] { @apply flex max-w-full flex-wrap gap-1 rounded-lg border border-line bg-canvas p-1; }
-.log-toolbar [aria-pressed] { @apply bg-transparent text-muted; }
-.log-toolbar [aria-pressed]:hover:not(:disabled) { @apply bg-white/75 text-ink; }
-.log-toolbar [aria-pressed=true] { @apply border-line bg-surface text-accent; }
-/* 固定摘要列的尺寸，由业务描述列吸收余宽；窄屏只允许表格区域横滚。 */
-.log-table { container-type: inline-size; }
+/* 网关管理内嵌的审计表保留原有尺寸与横向滚动。 */
 .log-table table { table-layout: fixed; }
 .audit-table { min-width: 30rem; }
-.access-table { min-width: 37rem; }
 .log-time { width: 11rem; white-space: nowrap; }
 .audit-actor { width: 8rem; }
 .log-status { width: 5.5rem; }
-.access-method { width: 5rem; }
-.access-duration { width: 6rem; white-space: nowrap; }
-.log-json-toggle { display: flex; min-height: 1.75rem; padding: 0 .25rem; margin-top: .125rem; font-size: .8125rem; }
-.log-json-toggle::before { content: ''; border-block: .25em solid transparent; border-left: .35em solid currentColor; }
-.log-json-toggle[aria-expanded=true]::before { transform: rotate(90deg); }
-.log-detail > td { padding: 0; background: var(--color-surface); }
-.log-detail .record-json {
-  /* 窄屏横滚到任一列时，详情仍贴在可见区左侧，不必来回滚动才能阅读。 */
-  position: sticky;
-  left: 0;
-  width: 100cqw;
-  padding: .25rem .75rem .75rem;
-}
-.log-detail pre { margin: 0; }
-.system-stream { @apply overflow-auto font-mono text-xs leading-relaxed; max-height: 52svh; }
-.system-stream > div { @apply grid items-start gap-x-3 gap-y-1 border-t border-line py-2.5; grid-template-columns: max-content 5rem minmax(0, 1fr); overflow-wrap: anywhere; }
-.system-stream time { @apply whitespace-nowrap text-muted tabular-nums; }
-.system-stream .badge { @apply whitespace-nowrap; }
-@media (max-width: 740px) {
-  .system-stream > div { grid-template-columns: 1fr auto; }
-  .system-stream .log-message { @apply col-span-full; }
-}

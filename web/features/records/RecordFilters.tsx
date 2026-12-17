@@ -1,5 +1,6 @@
 // 五类记录共用的筛选、分页、自动刷新和脱敏证据控件。
-import { useEffect, useState } from 'react';
+import { ListFilter, Pause, Play, Search } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
 import { api } from '../../shared/api/api';
 import { DownloadMenu } from '../../shared/ui/overlays';
 
@@ -37,6 +38,8 @@ const statusOptions = {
 /** 提供按 kind 变化的筛选项；提交时将已应用条件传给 onApply，不直接发请求。 */
 export function RecordFilters({ onApply, kind = 'business' }: { onApply: (query: string) => void; kind?: Kind }) {
   const [values, setValues] = useState<Record<string, string>>({});
+  const [advanced, setAdvanced] = useState(false);
+  const advancedId = useId();
   const update = (key: string, value: string) => setValues(previous => ({ ...previous, [key]: value }));
   function apply(filters: Record<string, string>) {
     const params = new URLSearchParams();
@@ -58,26 +61,35 @@ export function RecordFilters({ onApply, kind = 'business' }: { onApply: (query:
     event.preventDefault();
     apply(values);
   }}>
-    <div className="record-filter-fields">
-      {[
-        ['q', '关键词', 'search'], ['from', '开始时间', 'datetime-local'], ['to', '结束时间', 'datetime-local'],
-        ...exactFields[kind].map(([key, label]) => [key, label, 'text']),
-      ].map(([key, label, type]) => <label key={key}>{label}
-        <input type={type} value={values[key] ?? ''} onChange={event => update(key, event.target.value)} />
-      </label>)}
-      {statusOptions[kind].map(([key, label, options]) => <label key={key}>{label}
-        <select value={values[key] ?? ''} onChange={event => update(key, event.target.value)}>
-          <option value="">全部</option>
-          {Object.entries(options).filter(([value]) => value !== 'canceled').map(([value, name]) =>
-            <option key={value} value={value}>{name}</option>)}
-        </select>
-      </label>)}
-    </div>
-    <div className="record-actions">
-      <button>筛选</button>
+    <div className="record-query-bar">
+      <label className="record-search"><span className="sr-only">关键词</span><Search aria-hidden="true" />
+        <input type="search" placeholder="搜索关键词…" value={values.q ?? ''} onChange={event => update('q', event.target.value)} />
+      </label>
+      <button type="submit">筛选</button>
+      <button type="button" data-variant="secondary" aria-expanded={advanced} aria-controls={advancedId}
+        onClick={() => setAdvanced(!advanced)}><ListFilter aria-hidden="true" />更多筛选</button>
       <button type="button" className="plain" onClick={() => { setValues({}); onApply(''); }}>清空筛选</button>
-      <button type="button" className="plain" onClick={() => recent(1)}>最近 1 小时</button>
-      <button type="button" className="plain" onClick={() => recent(24)}>最近 24 小时</button>
+      <div className="record-quick-range">
+        <button type="button" className="plain" onClick={() => recent(1)}>最近 1 小时</button>
+        <button type="button" className="plain" onClick={() => recent(24)}>最近 24 小时</button>
+      </div>
+    </div>
+    <div id={advancedId} hidden={!advanced}>
+      <div className="record-filter-fields">
+        {[
+          ['from', '开始时间', 'datetime-local'], ['to', '结束时间', 'datetime-local'],
+          ...exactFields[kind].map(([key, label]) => [key, label, 'text']),
+        ].map(([key, label, type]) => <label key={key}>{label}
+          <input type={type} value={values[key] ?? ''} onChange={event => update(key, event.target.value)} />
+        </label>)}
+        {statusOptions[kind].map(([key, label, options]) => <label key={key}>{label}
+          <select value={values[key] ?? ''} onChange={event => update(key, event.target.value)}>
+            <option value="">全部</option>
+            {Object.entries(options).filter(([value]) => value !== 'canceled').map(([value, name]) =>
+              <option key={value} value={value}>{name}</option>)}
+          </select>
+        </label>)}
+      </div>
     </div>
   </form>;
 }
@@ -143,6 +155,7 @@ export function RecordControls({ list, system = false }: { list: Controls; syste
     <span>第 {list.page} 页</span>
     <button type="button" className="plain" disabled={!list.hasMore} onClick={() => list.setPage(list.page + 1)}>下一页</button>
     <button type="button" className="plain" onClick={() => list.setPaused(!list.paused)}>
+      {list.paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
       {list.paused ? (system ? '恢复滚动' : '恢复自动刷新') : (system ? '暂停滚动' : '暂停自动刷新')}
     </button>
     <DownloadMenu label="导出记录" links={['csv', 'json'].map(format => {

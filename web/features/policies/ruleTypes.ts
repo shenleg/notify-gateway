@@ -1,5 +1,5 @@
 // 通知策略页面共用的数据形状与路由规则类型；表单草稿不作为请求数据。
-export type Instance = { id: string; name: string; type: string; enabled: boolean; url?: string };
+export type Instance = { id: string; name: string; type: string; enabled: boolean; url?: string; settings?: { address?: string } };
 export type Person = { id: string; name: string };
 export type History = { trace_id: string; type: string; repository?: string; received_at: string };
 

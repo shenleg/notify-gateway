@@ -173,7 +173,7 @@ def test_notification_controls_browser(serve, tmp_path):
             _states(client, trace, {channel: 'cancelled'})
             expect(page.get_by_text('关闭通知 · 全局 · 取消 1 个任务')).to_be_visible()
             page.get_by_role('link', name='事件记录').click()
-            page.get_by_text('查看详情', exact=True).click()
+            page.get_by_role('button', name='查看详情：').click()
             expect(page.get_by_text('投递任务 · 已取消')).to_be_visible()
             expect(page.get_by_text('全局已关闭通知', exact=True)).to_be_visible()
             assert not received

@@ -100,7 +100,7 @@ def test_replay_in_browser(serve, tmp_path):
         page.get_by_label('密码', exact=True).fill(_ACCOUNT['password'])
         page.get_by_role('button', name='登录', exact=True).click()
         page.get_by_role('link', name='事件记录').click()
-        page.get_by_text('查看详情', exact=True).click()
+        page.get_by_role('button', name='查看详情：').click()
         start = page.get_by_role('button', name='预览重放')
         start.click(timeout=3000)
         panel = page.get_by_role('region', name='重放预览')
