@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-from .gitea_payloads import PushPayload, RepositoryPayload, UserPayload
+from .gitea_payloads import ItemPayload, PullRequestPayload, PushPayload, RepositoryPayload, UserPayload
 
 
 PR_OPENED = 'gitea.pull_request.opened'
@@ -36,23 +36,6 @@ _REVIEW_RESULTS = {
 _REVIEW_REQUEST = 'pull_request_review_request'
 
 
-class _Item(BaseModel):
-    id: int = Field(strict=True, gt=0)
-    number: int = Field(strict=True, gt=0)
-    title: str = Field(pattern=r'\S')
-    html_url: str = Field(pattern=r'^https?://[^\s]+$')
-    user: UserPayload
-    created_at: str | None = None
-    updated_at: str | None = None
-    closed_at: str | None = None
-
-
-class _PullRequest(_Item):
-    merged: bool | None = Field(default=None, strict=True)
-    merged_at: str | None = None
-    merge_commit_sha: str | None = None
-
-
 class _Change(BaseModel):
     repository: RepositoryPayload
     sender: UserPayload
@@ -60,7 +43,7 @@ class _Change(BaseModel):
 
 
 class _PullChange(_Change):
-    pull_request: _PullRequest
+    pull_request: PullRequestPayload
 
 
 class _ReviewRequest(_PullChange):
@@ -76,7 +59,7 @@ class _ReviewResult(_PullChange):
     review: _Review
 
 
-class _Issue(_Item):
+class _Issue(ItemPayload):
     assignees: list[UserPayload] | None = None
 
 
@@ -143,7 +126,7 @@ def _review_event(exact: str, payload: dict, delivery: str, body: bytes) -> dict
             'repository': change.repository.full_name, 'occurred_at': None, 'data': data}
 
 
-def _transition(change: _Change, item: _Item, kind: str, when: str | None, detail=None) -> dict:
+def _transition(change: _Change, item: ItemPayload, kind: str, when: str | None, detail=None) -> dict:
     # 创建只发生一次。其余操作缺少变化 ID，尽量区分同一对象的多次状态循环；
     # 同人同秒且业务事实相同的操作与换 UUID 的历史重投无法可靠区分。
     identity = [change.repository.id, item.id]
@@ -166,7 +149,7 @@ class _Comment(BaseModel):
 class _CommentChange(_IssueChange):
     comment: _Comment
     is_pull: bool = Field(strict=True)
-    pull_request: _PullRequest | None = None
+    pull_request: PullRequestPayload | None = None
 
 
 # 使用零宽边界保留相邻提及，禁止从邮箱、路径或 @组织/团队截取一个个人账号。

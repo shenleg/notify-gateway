@@ -11,7 +11,7 @@ from gateway.delivery import channels
 from gateway.processing import events
 from gateway.records.logs import redact
 from gateway.runtime.config_schema import ConfigError
-from . import gitea_examples, template_text
+from . import gitea_examples, template_samples, template_text
 from .template_text import TemplateError
 
 admin = APIRouter(prefix='/templates')
@@ -26,9 +26,13 @@ _BUILTINS = [
          {'field': 'repository', 'op': 'eq', 'value': '组织名/仓库名'},
          {'field': 'branch', 'op': 'eq', 'value': 'main'},
      ]}}},
-    {'id': 'gitea-pr', 'name': '合并请求', 'body': '{{ actor }} 更新了 {{ repository }} 的合并请求：{{ data.pull_request.title }}'},
+    {'id': 'gitea-pr', 'name': '合并请求', 'body': (
+        '{{ actor }} 更新了 {{ repository }} 的合并请求：{{ data.pull_request.title }}'
+        + gitea_examples.PR_BRANCH_LINES)},
     {'id': 'gitea-issue', 'name': 'Issue 变更', 'body': '{{ actor }} 更新了 {{ repository }} 的 Issue：{{ data.issue.title }}'},
-    {'id': 'gitea-review', 'name': '代码评审', 'body': '{{ actor }} 更新了评审：{{ data.pull_request.title }}\n{{ data.review.content | default("") }}'},
+    {'id': 'gitea-review', 'name': '代码评审', 'body': (
+        '{{ actor }} 更新了评审：{{ data.pull_request.title }}'
+        + gitea_examples.PR_BRANCH_LINES + '\n{{ data.review.content | default("") }}')},
     {'id': 'gitea-comment', 'name': '评论提醒', 'body': '{{ actor }} 在 {{ repository }} 中评论：{{ data.comment.body }}'},
     {'id': 'event-summary', 'name': '通用事件摘要',
      'body': '{{ type }} · {{ actor | default("未知操作人") }} · {{ event_id }}'},
@@ -162,50 +166,7 @@ def _render(event, template, channel_type):
     return Message(body)
 
 
-_SAMPLE = {'actor': 'alice', 'source_id': 'demo', 'occurred_at': None}
-_PR = {'title': '整理关卡资源'}
-_SAMPLES = {
-    'gitea-push': _SAMPLE | {
-        'type': 'gitea.push', 'event_id': 'push:sample', 'repository': 'lab/game', 'branch': 'main',
-        'data': {'head_commit': {'message': '修复启动', 'timestamp': '2026-12-10T12:00:00+08:00'},
-                 'commits': [{'message': '添加测试'}, {'message': '修复启动'}]},
-    },
-    'gitea-pr': _SAMPLE | {
-        'type': 'gitea.pull_request.opened', 'event_id': 'pr:sample', 'repository': 'lab/game',
-        'data': {'pull_request': _PR},
-    },
-    'gitea-issue': _SAMPLE | {
-        'type': 'gitea.issue.opened', 'event_id': 'issue:sample', 'repository': 'lab/game',
-        'data': {'issue': {'title': '启动时缺少提示'}},
-    },
-    'gitea-review': _SAMPLE | {
-        'type': 'gitea.pull_request.review_approved', 'event_id': 'review:sample', 'repository': 'lab/game',
-        'data': {'pull_request': _PR, 'review': {'content': '可合并'}},
-    },
-    'gitea-comment': _SAMPLE | {
-        'type': 'gitea.issue.comment', 'event_id': 'comment:sample', 'repository': 'lab/game',
-        'data': {'comment': {'body': '请核对日志'}},
-    },
-    'event-summary': _SAMPLE | {'type': 'build.failed', 'event_id': 'build:42', 'data': {'build': 42}},
-}
-
-
-for _item in _BUILTINS:
-    if (_kind := _item.get('event_type')) and _item['id'] not in _SAMPLES:
-        _object = 'pull_request' if _kind.startswith('gitea.pull_request.') else 'issue'
-        _example = {'number': 9, 'title': '修复存档',
-                    'html_url': f"https://git.example/lab/game/{'pulls' if _object == 'pull_request' else 'issues'}/9"}
-        _data = {_object: _example, 'author': 'alice', 'assignees': ['bob', 'carol']}
-        if _item.get('target_field') == 'data.reviewer':
-            _data['reviewer'] = 'bob'
-        elif _kind in ('gitea.pull_request.review_approved', 'gitea.pull_request.review_rejected',
-                       'gitea.pull_request.review_comment'):
-            _data['review'] = {'content': '请核对存档逻辑'}
-        elif _item.get('target_field') == 'data.mentions':
-            _data |= {'comment': {'body': '请 @bob 核对存档'}, 'mentions': ['bob']}
-        _SAMPLES[_item['id']] = _SAMPLE | {
-            'type': _kind, 'event_id': _kind + ':sample', 'repository': 'lab/game', 'data': _data,
-        }
+_SAMPLES = template_samples.builtin_samples(_BUILTINS)
 
 
 @admin.get('/samples')

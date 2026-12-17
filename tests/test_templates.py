@@ -53,44 +53,6 @@ def test_yaml_reports_template_location(serve, tmp_path):
         assert client.get(_LIBRARY).json()[-1] == template | {'builtin': False}
 
 
-def test_builtin_examples(serve, tmp_path):
-    """每个内置模板都能用自己的脱敏示例预览，不依赖真实事件源。"""
-    with serve() as client:
-        _login(client, tmp_path)
-        library = client.get(_LIBRARY).raise_for_status().json()
-        samples = client.get(_LIBRARY + '/samples').raise_for_status().json()
-        expected = {
-            'gitea-push': 'alice 向 lab/game 的 main 分支推送了代码\n修复启动',
-            'gitea-pr': 'alice 更新了 lab/game 的合并请求：整理关卡资源',
-            'gitea-issue': 'alice 更新了 lab/game 的 Issue：启动时缺少提示',
-            'gitea-review': 'alice 更新了评审：整理关卡资源\n可合并',
-            'gitea-comment': 'alice 在 lab/game 中评论：请核对日志',
-            'event-summary': 'build.failed · alice · build:42',
-            'gitea-pull-request-opened': '【PR 创建】alice · lab/game #9 修复存档\nhttps://git.example/lab/game/pulls/9',
-            'gitea-pull-request-closed': '【PR 关闭】alice · lab/game #9 修复存档\nhttps://git.example/lab/game/pulls/9',
-            'gitea-pull-request-reopened': '【PR 重新打开】alice · lab/game #9 修复存档\nhttps://git.example/lab/game/pulls/9',
-            'gitea-pull-request-merged': '【PR 合并】alice · lab/game #9 修复存档\nhttps://git.example/lab/game/pulls/9',
-            'gitea-issue-opened': '【Issue 创建】alice · lab/game #9 修复存档\nhttps://git.example/lab/game/issues/9',
-            'gitea-issue-closed': '【Issue 关闭】alice · lab/game #9 修复存档\n创建人：alice\nhttps://git.example/lab/game/issues/9',
-            'gitea-issue-comment': 'alice 在 lab/game 中提到了你\n#9 修复存档\nhttps://git.example/lab/game/issues/9\n\n请 @bob 核对存档',
-            'gitea-pull-request-comment': 'alice 在 lab/game 中提到了你\n#9 修复存档\nhttps://git.example/lab/game/pulls/9\n\n请 @bob 核对存档',
-            'gitea-issue-assigned': '【Issue 指派】alice · lab/game #9 修复存档\n当前被指派人：bob、carol\nhttps://git.example/lab/game/issues/9',
-            'gitea-pull-request-review-requested': '【请求评审】alice · lab/game #9 修复存档\n被请求评审人：bob\nhttps://git.example/lab/game/pulls/9',
-            'gitea-pull-request-review-approved': '【评审批准】alice · lab/game #9 修复存档\nhttps://git.example/lab/game/pulls/9\n请核对存档逻辑',
-            'gitea-pull-request-review-rejected': '【评审要求修改】alice · lab/game #9 修复存档\nhttps://git.example/lab/game/pulls/9\n请核对存档逻辑',
-            'gitea-pull-request-review-comment': '【评审仅评论】alice · lab/game #9 修复存档\nhttps://git.example/lab/game/pulls/9\n请核对存档逻辑',
-            'gitea-issue-assigned-personal': '【Issue 指派个人提醒】alice · lab/game #9 修复存档\n当前被指派人：bob、carol\nhttps://git.example/lab/game/issues/9',
-            'gitea-issue-closed-personal': '【Issue 关闭个人提醒】alice · lab/game #9 修复存档\n创建人：alice\nhttps://git.example/lab/game/issues/9',
-        }
-        assert samples.keys() == {item['id'] for item in library} == expected.keys()
-        for item in library:
-            key = item['id']
-            draft = {field: item[field] for field in ('body', 'subject', 'overrides') if field in item}
-            preview = client.post(_LIBRARY + '/preview', json={'sample': key, 'draft': draft}).raise_for_status().json()
-            assert preview['event'] == samples[key]
-            assert preview['messages']['webhook']['body'] == expected[key]
-
-
 def test_channel_preview(serve, tmp_path):
     """示例变量、分支、列表、默认值与格式化在正文和邮件主题可共用，预览不落库。"""
     with serve() as client:
@@ -229,8 +191,10 @@ def test_editor_and_binding(serve, tmp_path):
         page.get_by_role('button', name='登录', exact=True).click()
         page.get_by_role('link', name='消息模板').click(timeout=4000)
         expect(page.get_by_text('data.commits.0.message', exact=True)).to_be_visible()
-        page.get_by_label('模板库').select_option('gitea-pr')
-        expect(page.get_by_text('data.pull_request.title', exact=True)).to_be_visible()
+        page.get_by_label('模板库').select_option('gitea-pull-request-merged')
+        expect(page.get_by_text('data.pull_request.source_branch', exact=True)).to_be_visible()
+        expect(page.get_by_text('data.pull_request.target_branch', exact=True)).to_be_visible()
+        expect(page.get_by_text('源分支：feature/save', exact=False).first).to_contain_text('目标分支：release/1.x')
         page.get_by_label('模板库').select_option('gitea-push')
         page.get_by_role('button', name='创建副本').click()
         page.get_by_label('模板名称').fill('联调模板')

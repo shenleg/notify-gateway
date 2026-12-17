@@ -2,6 +2,13 @@
 
 from gateway.ingress import gitea
 
+# 历史事件可能没有分支字段；每侧独立渲染，保留上游提供的信息。
+PR_BRANCH_LINES = (
+    '{% if data.pull_request.source_branch | default("") %}\n源分支：{{ data.pull_request.source_branch }}{% endif %}'
+    '{% if data.pull_request.target_branch | default("") %}\n目标分支：{{ data.pull_request.target_branch }}{% endif %}'
+)
+
+
 _EXAMPLES = (
     (gitea.PR_OPENED, 'PR 创建', None),
     (gitea.PR_CLOSED, 'PR 关闭', None),
@@ -29,6 +36,8 @@ def template_examples() -> list[dict]:
         body = f'【{name}】{{{{ actor }}}} · {{{{ repository }}}}'
         body += '{% if ' + path + '.number | default("") %}'
         body += f' #{{{{ {path}.number }}}} {{{{ {path}.title }}}}'
+        if item == 'pull_request':
+            body += PR_BRANCH_LINES
         if kind == gitea.ISSUE_CLOSED:
             body += '\n创建人：{{ data.author | default("未提供") }}'
         elif kind == gitea.ISSUE_ASSIGNED:
@@ -56,7 +65,10 @@ def _comment_examples() -> list[dict]:
         path = f'data.{item}'
         body = '{{ actor }} 在 {{ repository }} 中提到了你'
         body += '{% if ' + path + '.number | default("") %}'
-        body += f'\n#{{{{ {path}.number }}}} {{{{ {path}.title }}}}\n{{{{ {path}.html_url }}}}{{% endif %}}'
+        body += f'\n#{{{{ {path}.number }}}} {{{{ {path}.title }}}}'
+        if item == 'pull_request':
+            body += PR_BRANCH_LINES
+        body += f'\n{{{{ {path}.html_url }}}}{{% endif %}}'
         body += '\n\n{{ data.comment.body | default("") }}'
         examples.append({'id': kind.replace('.', '-').replace('_', '-'), 'name': name,
                          'event_type': kind, 'body': body, 'subject': name,

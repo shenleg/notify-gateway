@@ -10,10 +10,13 @@ from test_delivery import _wait_task
 from test_sources import _ACCOUNT, _SECRET, _create, _login, _push, _records
 
 
-_REPO = {'id': 7, 'full_name': 'lab/game'}
+_REPO = {'id': 7, 'full_name': 'lab/game', 'default_branch': 'main'}
 _PR = {'id': 31, 'number': 9, 'title': '修复存档', 'user': {'login': 'alice'},
        'html_url': 'https://git.example/lab/game/pulls/9', 'merged': False,
+       'head': {'ref': 'feature/save'}, 'base': {'ref': 'release/1.x'},
        'created_at': '2026-12-10T10:00:00Z', 'updated_at': '2026-12-10T11:00:00Z'}
+# 源分支删除后，Gitea 用内部 PR ref 指向提交，但 label 仍保留真实分支名。
+_MERGED = _PR | {'merged': True, 'head': {'ref': 'refs/pull/9/head', 'label': 'feature/save'}}
 
 
 def _send(client, source, kind, action, item):
@@ -30,7 +33,7 @@ def test_pull_request_transitions(serve, tmp_path):
         _login(client, tmp_path)
         source = _create(client)
         closed = _PR | {'closed_at': '2026-12-10T10:30:00Z'}
-        merged = _PR | {'merged': True, 'merged_at': '2026-12-10T12:00:00Z', 'merge_commit_sha': 'c' * 40}
+        merged = _MERGED | {'merged_at': '2026-12-10T12:00:00Z', 'merge_commit_sha': 'c' * 40}
         for action, item, expected, time_field in [
             ('opened', _PR, 'gitea.pull_request.opened', 'created_at'),
             ('closed', closed, 'gitea.pull_request.closed', 'closed_at'),
@@ -45,6 +48,8 @@ def test_pull_request_transitions(serve, tmp_path):
             assert record['trace_id'] == first['trace_id'] and record['type'] == expected
             assert record['actor'] == 'bob' and record['data']['author'] == 'alice'
             assert record['data']['pull_request']['html_url'] == _PR['html_url']
+            assert record['data']['pull_request']['source_branch'] == 'feature/save'
+            assert record['data']['pull_request']['target_branch'] == 'release/1.x'
             assert record['data']['action'] == action and record['occurred_at'] == item[time_field]
             assert record['status'] == 'unmatched'
 
@@ -86,6 +91,19 @@ def _route(kind, source, channel, *, enabled=True):
     return {'id': template, 'enabled': enabled, 'source_id': source, 'event_type': kind,
             'conditions': {'field': 'repository', 'op': 'eq', 'value': 'lab/game'},
             'channel_ids': [channel], 'template_id': template, 'stop': False}
+
+
+def test_pr_template_with_missing_branch(serve, tmp_path):
+    """源 ref 只有内部引用时不冒充源分支；有值的另一侧仍可单独渲染。"""
+    with serve() as client:
+        _login(client, tmp_path)
+        source = _create(client)
+        item = _MERGED | {'head': {'ref': 'refs/pull/9/head', 'label': ''}}
+        trace = _send(client, source, 'pull_request', 'closed', item).raise_for_status().json()['trace_id']
+        template = next(row for row in client.get(_TEMPLATES).json() if row['id'] == 'gitea-pull-request-merged')
+        preview = client.post(_TEMPLATES + '/preview', json={'trace_id': trace, 'draft': {'body': template['body']}})
+        body = preview.raise_for_status().json()['messages']['webhook']['body']
+        assert '目标分支：release/1.x' in body and '源分支' not in body and 'refs/pull/' not in body
 
 
 def test_lifecycle_bindings(serve, tmp_path):
@@ -138,7 +156,7 @@ def test_enabled_examples_send_only_the_matching_message(serve, tmp_path):
             ('pull_request', 'opened', _PR, 'gitea.pull_request.opened', 'PR 创建'),
             ('pull_request', 'closed', _PR, 'gitea.pull_request.closed', 'PR 关闭'),
             ('pull_request', 'reopened', _PR, 'gitea.pull_request.reopened', 'PR 重新打开'),
-            ('pull_request', 'closed', _PR | {'merged': True}, 'gitea.pull_request.merged', 'PR 合并'),
+            ('pull_request', 'closed', _MERGED, 'gitea.pull_request.merged', 'PR 合并'),
             ('issues', 'opened', _ISSUE, 'gitea.issue.opened', 'Issue 创建'),
             ('issues', 'closed', _ISSUE, 'gitea.issue.closed', 'Issue 关闭'),
             ('issue_assign', 'assigned', _ISSUE, 'gitea.issue.assigned', 'Issue 指派'),
@@ -160,6 +178,8 @@ def test_enabled_examples_send_only_the_matching_message(serve, tmp_path):
             assert message == task['message'] and received[-1][2]['delivery_id'] == task['delivery_id']
             for text in (name, 'bob', 'lab/game', f"#{item['number']}", item['title'], item['html_url']):
                 assert text in message
+            if kind == 'pull_request':
+                assert '源分支：feature/save\n目标分支：release/1.x' in message
             if name == 'Issue 指派':
                 assert '当前被指派人：dave、eve' in message
             if name == 'Issue 关闭':
