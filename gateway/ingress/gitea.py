@@ -10,32 +10,7 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-
-# 只保留已知业务字段，避免把来源附带的凭据、未知嵌套对象写入事件记录。
-class _Repository(BaseModel):
-    id: int = Field(strict=True, gt=0)
-    full_name: str = Field(pattern=r'\S')
-    default_branch: str | None = None
-
-
-class _Sender(BaseModel):
-    login: str = Field(pattern=r'\S')
-
-
-class _Commit(BaseModel):
-    timestamp: str | None = None
-    message: str | None = None
-
-
-class _Push(BaseModel):
-    repository: _Repository
-    sender: _Sender
-    ref: str = Field(pattern=r'^refs/(heads|tags)/\S+$')
-    # Git 对象 ID 可能为 SHA-1 或 SHA-256；全零值表示引用的一端不存在。
-    before: str = Field(pattern=r'^[0-9a-f]{40}([0-9a-f]{24})?$')
-    after: str = Field(pattern=r'^[0-9a-f]{40}([0-9a-f]{24})?$')
-    head_commit: _Commit | None = None
-    commits: list[_Commit] | None = None
+from .gitea_payloads import PushPayload, RepositoryPayload, UserPayload
 
 
 PR_OPENED = 'gitea.pull_request.opened'
@@ -66,7 +41,7 @@ class _Item(BaseModel):
     number: int = Field(strict=True, gt=0)
     title: str = Field(pattern=r'\S')
     html_url: str = Field(pattern=r'^https?://[^\s]+$')
-    user: _Sender
+    user: UserPayload
     created_at: str | None = None
     updated_at: str | None = None
     closed_at: str | None = None
@@ -79,8 +54,8 @@ class _PullRequest(_Item):
 
 
 class _Change(BaseModel):
-    repository: _Repository
-    sender: _Sender
+    repository: RepositoryPayload
+    sender: UserPayload
     action: str
 
 
@@ -89,7 +64,7 @@ class _PullChange(_Change):
 
 
 class _ReviewRequest(_PullChange):
-    requested_reviewer: _Sender
+    requested_reviewer: UserPayload
 
 
 class _Review(BaseModel):
@@ -102,7 +77,7 @@ class _ReviewResult(_PullChange):
 
 
 class _Issue(_Item):
-    assignees: list[_Sender] | None = None
+    assignees: list[UserPayload] | None = None
 
 
 class _IssueChange(_Change):
@@ -246,7 +221,7 @@ def parse(headers: Mapping[str, str], body: bytes, secret: str) -> dict:
             return _review_event(kind, payload, headers.get('x-gitea-delivery', ''), body)
         if kind != 'push':
             raise HTTPException(422, '不支持此 Gitea 事件类型')
-        push = _Push(**payload)
+        push = PushPayload(**payload)
     except (ValueError, TypeError, RecursionError):
         raise HTTPException(422, 'Gitea 报文格式错误') from None
 
