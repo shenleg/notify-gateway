@@ -82,7 +82,7 @@ def test_comment_example_in_browser(serve, tmp_path):
             card.get_by_label('组合条件（JSON）').fill('{"field":"repository","op":"eq","value":"lab/game"}')
             card.get_by_role('checkbox', name='邮件').check()
             page.get_by_role('button', name='完成编辑').click()
-        save = page.get_by_role('button', name='保存路由规则')
+        save = page.get_by_role('button', name='保存所有规则')
         save.click()
         expect(page.get_by_text('路由规则已保存')).to_be_visible()
         _comment(client, source, 'issue_comment', '@alice', comment_id=40).raise_for_status()

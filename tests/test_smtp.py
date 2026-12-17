@@ -235,7 +235,7 @@ def test_smtp_browser(serve, tmp_path):
         page.get_by_label('动态账号字段').fill('data.reviewers')
         page.get_by_label('包含操作人').check()
         page.get_by_role('button', name='完成编辑').click()
-        page.get_by_role('button', name='保存路由规则').click()
+        page.get_by_role('button', name='保存所有规则').click()
         expect(page.get_by_text('路由规则已保存', exact=True)).to_be_visible()
         expected = [{'kind': 'fixed_person', 'person_id': person_id},
                     {'kind': 'dynamic_person', 'field': 'data.reviewers', 'include_actor': True}]

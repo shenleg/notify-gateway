@@ -306,7 +306,7 @@ def test_browser_mapping_and_tracking(serve, tmp_path):
             rule.get_by_role('checkbox', name='构建通知').check()
             rule.get_by_label('启用此规则').check()
             page.get_by_role('button', name='完成编辑').click()
-            page.get_by_role('button', name='保存路由规则').click()
+            page.get_by_role('button', name='保存所有规则').click()
             expect(page.get_by_text('路由规则已保存')).to_be_visible()
             receipt = _report(client, source['id'], to_users=['zhangsan', 'lisi']).raise_for_status().json()
             task = _wait_task(client, receipt['trace_id'], 'success')

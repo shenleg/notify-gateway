@@ -6,12 +6,17 @@ const path = 'admin/rules';
 
 /** 并行加载规则页及表单所需数据；返回具名结果，任一读取失败时拒绝。 */
 export async function loadRulePage() {
-  const [sources, channels, routes, templates, people, history, groups] = await Promise.all([
+  const [sources, channels, routes, templates, people, groups] = await Promise.all([
     api<Instance[]>('admin/sources'), api<Instance[]>('admin/channels'),
     api<Route[]>(path), api<RuleTemplate[]>('admin/templates'), api<Person[]>('admin/people'),
-    api<History[]>('admin/events'), api<{ alias: string }[]>('admin/group-chats'),
+    api<{ alias: string }[]>('admin/group-chats'),
   ]);
-  return { sources, channels, routes, templates, people, history, groups };
+  return { sources, channels, routes, templates, people, groups };
+}
+
+/** 返回 sourceId 的最近历史事件；请求失败时拒绝。 */
+export function loadRuleHistory(sourceId: string) {
+  return api<History[]>(`admin/events?${new URLSearchParams({ source_id: sourceId })}`);
 }
 
 /** 按 routes 的顺序整表保存规则并返回保存值；请求失败时拒绝。 */

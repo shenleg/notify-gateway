@@ -214,8 +214,7 @@ def test_enable_assignment_in_browser(serve, tmp_path):
         choice.select_option(label='Issue 指派', timeout=4000)
         card = page.get_by_role('group', name='第 1 条规则')
         expect(card.get_by_label('启用此规则')).not_to_be_checked()
-        expect(card.get_by_label('规则来源')).to_have_value('')
-        card.get_by_label('规则来源').select_option(source)
+        expect(card.get_by_label('规则来源')).to_have_value(source)
         card.get_by_label('组合条件（JSON）').fill('{"field":"repository","op":"eq","value":"lab/game"}')
         channel_name = client.get('/api/admin/channels').raise_for_status().json()[0]['name']
         checkbox = card.get_by_role('checkbox', name=channel_name)
@@ -223,7 +222,7 @@ def test_enable_assignment_in_browser(serve, tmp_path):
         checkbox.check()
         card.get_by_label('启用此规则').check()
         page.get_by_role('button', name='完成编辑').click()
-        page.get_by_role('button', name='保存路由规则').click()
+        page.get_by_role('button', name='保存所有规则').click()
         expect(page.get_by_text('路由规则已保存')).to_be_visible()
         page.reload()
         page.get_by_role('button', name='第 1 条规则设置：').click()

@@ -229,7 +229,7 @@ def test_editor_and_binding(serve, tmp_path):
         rule.get_by_label('消息模板').select_option(copy['id'])
         rule.get_by_label('启用此规则').check()
         page.get_by_role('button', name='完成编辑').click()
-        page.get_by_role('button', name='保存路由规则').click()
+        page.get_by_role('button', name='保存所有规则').click()
         expect(page.get_by_role('status').get_by_text('路由规则已保存')).to_be_visible()
         second = _push(client, form['source_id'], payload=payload | {'after': 'e' * 40}).json()['trace_id']
         assert _wait_task(client, second, 'success')['message'] == '推送：bob'

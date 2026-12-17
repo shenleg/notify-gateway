@@ -1,17 +1,22 @@
-// 紧凑路由流水线：按匹配顺序展示草稿，提供拖放和按钮排序。
+// 展示有序规则、模拟命中状态和组内排序操作。
 import { ArrowDown, ArrowUp, GripVertical, Settings2 } from 'lucide-react';
 import { useState } from 'react';
-import type { Draft, Instance } from './ruleTypes';
+import type { Draft, RuleMatchResult } from './ruleTypes';
 
-/** 呈现有序 routes；onMove 接收拖动前的索引及最终索引，onOpen 接收稳定草稿标识。 */
-export function RulePipeline({ routes, sources, busy, onMove, onOpen }: {
-  routes: Draft[]; sources: Instance[]; busy: boolean; onMove: (from: number, to: number) => void;
+const resultLabel = {
+  matched: '已命中', stopped: '命中并停止', filtered: '条件不符', unmatched: '未命中',
+  closed: '投递已关闭', skipped: '未执行',
+} satisfies Record<RuleMatchResult['status'] | 'skipped', string>;
+
+/** 按顺序呈现当前来源的 routes；有有效模拟 results 时标记节点，onMove 接收组内索引，onOpen 接收草稿标识。 */
+export function RulePipeline({ routes, busy, results, onMove, onOpen }: {
+  routes: Draft[]; busy: boolean; results?: RuleMatchResult[]; onMove: (from: number, to: number) => void;
   onOpen: (key: number) => void;
 }) {
   const [drag, setDrag] = useState<number>();
   const [slot, setSlot] = useState<{ index: number; after: boolean }>();
   const [announcement, setAnnouncement] = useState('');
-  const names = new Map(sources.map(source => [source.id, source.name]));
+  const byId = new Map(results?.map(result => [result.rule_id, result]));
   function resetDrag() { setDrag(undefined); setSlot(undefined); }
   function move(from: number, to: number) {
     if (from === to) return;
@@ -21,13 +26,16 @@ export function RulePipeline({ routes, sources, busy, onMove, onOpen }: {
 
   return <>
     <div className="rule-flow-scroll" role="region" aria-label="规则流水线" tabIndex={0}>
-      <div className="rule-flow-entry"><ArrowDown aria-hidden="true" /> 事件进入</div>
+      <div className="rule-flow-entry"><ArrowDown aria-hidden="true" /> {results ? '本次模拟' : '事件进入'}</div>
       <ol className="rule-flow" aria-label="规则匹配顺序">
         {routes.map((route, index) => {
           const title = route.id || '未命名规则';
           const tone = !route.enabled ? 'off' : route.stop ? 'stop' : 'on';
-          const state = !route.enabled ? '已停用' : route.stop ? '匹配后停止' : '已启用';
-          return <li key={route.key} className="rule-node" data-tone={tone} data-dragging={drag === index || undefined}
+          const result = byId.get(route.id);
+          // 模拟先跳过已停用规则，命中停止规则后不再返回余下启用规则的结果。
+          const outcome = results && route.enabled ? result?.status ?? 'skipped' : undefined;
+          const state = outcome ? resultLabel[outcome] : !route.enabled ? '已停用' : route.stop ? '匹配后停止' : '已启用';
+          return <li key={route.key} className="rule-node" data-tone={tone} data-result={outcome} data-dragging={drag === index || undefined}
             data-drop={slot?.index === index ? slot.after ? 'after' : 'before' : undefined}
             onDragOver={event => {
               if (busy || drag === undefined) return;
@@ -61,11 +69,9 @@ export function RulePipeline({ routes, sources, busy, onMove, onOpen }: {
                 }} onDragEnd={resetDrag}><GripVertical aria-hidden="true" /></span>
               <div className="rule-node-text">
                 <strong title={title}>{title}</strong>
-                <span title={`${names.get(route.source_id) ?? (route.source_id || '未选事件源')} / ${route.event_type || '未选事件类型'}`}>
-                  {names.get(route.source_id) ?? (route.source_id || '未选事件源')} / <code>{route.event_type || '未选事件类型'}</code>
-                </span>
+                <span><code>{route.event_type || '未选事件类型'}</code></span>
               </div>
-              <span className="rule-node-state">{state}</span>
+              <span className="rule-node-state" title={result?.reason}>{state}</span>
               <div className="rule-node-actions">
                 <button type="button" className="plain" title="上移" aria-label={`上移 ${title}`} disabled={busy || index === 0}
                   onClick={() => move(index, index - 1)}><ArrowUp aria-hidden="true" /></button>

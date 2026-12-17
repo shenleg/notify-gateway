@@ -285,7 +285,7 @@ def test_rule_and_trace_in_browser(serve, tmp_path):
         card.get_by_role('checkbox', name='研发', exact=True).check()
         enabled.check()
         page.get_by_role('button', name='完成编辑').click()
-        page.get_by_role('button', name='保存路由规则').click()
+        page.get_by_role('button', name='保存所有规则').click()
         expect(page.get_by_text('路由规则已保存')).to_be_visible()
         assert yaml.safe_load((tmp_path / 'config/gateway.yaml').read_text())['rules'] == [rule]
         page.reload()

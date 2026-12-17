@@ -511,7 +511,7 @@ def test_browser_group_directory_rule_and_partial_disposition(serve, tmp_path):
         page.get_by_label('群聊别名').select_option('team')
         page.get_by_label('启用此规则').check()
         page.get_by_role('button', name='完成编辑').click()
-        page.get_by_role('button', name='保存路由规则').click()
+        page.get_by_role('button', name='保存所有规则').click()
         expect(page.get_by_text('路由规则已保存')).to_be_visible()
         trace = _push(client, source).raise_for_status().json()['trace_id']
         _settled(client, trace, 1)

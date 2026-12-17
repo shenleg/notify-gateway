@@ -1,7 +1,23 @@
-// 管理通知规则页的加载和有序规则编辑流程。
+// 管理按事件源组织的规则草稿、组内排序和整表保存。
 import { useEffect, useRef, useState } from 'react';
 import { loadRulePage, saveRules } from './ruleRequests';
 import type { Draft, Instance, Route, RuleTemplate, Target } from './ruleTypes';
+
+type RuleIssue = { message: string; route?: Draft };
+
+class DraftError extends Error {
+  constructor(message: string, readonly route: Draft) { super(message); }
+}
+
+function groupRoutes(routes: Draft[]) {
+  const groups = new Map<string, Draft[]>();
+  for (const route of routes) {
+    const group = groups.get(route.source_id);
+    if (group) group.push(route);
+    else groups.set(route.source_id, [route]);
+  }
+  return groups;
+}
 
 const emptyRoute: Route = {
   id: '', enabled: false, source_id: '', event_type: '', conditions: [], channel_ids: [], template_id: '', stop: false,
@@ -33,31 +49,39 @@ export function useOrderedRules(initial: Route[], templates: RuleTemplate[], cha
   const [routes, setRoutes] = useState<Draft[]>(() => initial.map((route, key) => ({
     ...route, key, conditions: JSON.stringify(route.conditions, null, 2),
   })));
+  const [saved, setSaved] = useState(routes);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
-  const [error, setError] = useState('');
+  const [issue, setIssue] = useState<RuleIssue>();
+  const groups = groupRoutes(routes);
+  const savedGroups = groupRoutes(saved);
+  const dirtySources = [...new Set([...groups.keys(), ...savedGroups.keys()])].filter(source => {
+    const current = groups.get(source) ?? [];
+    const previous = savedGroups.get(source) ?? [];
+    return current.length !== previous.length || current.some((route, index) => route !== previous[index]);
+  });
 
   function edit(next: Draft[]) {
     setRoutes(next);
     setNotice('');
-    setError('');
+    setIssue(undefined);
   }
 
   function change(key: number, values: Partial<Draft>) {
     edit(routes.map(route => route.key === key ? { ...route, ...values } : route));
   }
 
-  function add() {
+  function add(sourceId: string) {
     const key = sequence.current++;
-    edit([...routes, { ...emptyRoute, conditions: '', key }]);
+    edit([...routes, { ...emptyRoute, source_id: sourceId, conditions: '', key }]);
     return key;
   }
 
-  function addExample(example: RuleTemplate & { event_type: string }) {
+  function addExample(sourceId: string, example: RuleTemplate & { event_type: string }) {
     let id = example.id;
     for (let suffix = 2; routes.some(route => route.id === id); suffix++) id = `${example.id}-${suffix}`;
     const key = sequence.current++;
-    edit([...routes, { ...emptyRoute, id, event_type: example.event_type, template_id: example.id,
+    edit([...routes, { ...emptyRoute, source_id: sourceId, id, event_type: example.event_type, template_id: example.id,
       conditions: JSON.stringify(example.rule_example?.conditions ?? { field: 'repository', op: 'eq', value: '组织名/仓库名' }, null, 2),
       targets: example.target_field ? [{ kind: 'dynamic_person', field: example.target_field, include_actor: false }] : undefined,
       key }]);
@@ -68,12 +92,14 @@ export function useOrderedRules(initial: Route[], templates: RuleTemplate[], cha
     edit(routes.filter(route => route.key !== key));
   }
 
-  function move(from: number, to: number) {
-    if (from === to || !routes[from] || !routes[to]) return;
-    const next = [...routes];
-    const [moved] = next.splice(from, 1);
-    next.splice(to, 0, moved);
-    edit(next);
+  function move(sourceId: string, from: number, to: number) {
+    const ordered = [...(groups.get(sourceId) ?? [])];
+    if (from === to || !ordered[from] || !ordered[to]) return;
+    const [moved] = ordered.splice(from, 1);
+    ordered.splice(to, 0, moved);
+    // 按原来的槽位放回本组，其他来源的规则及其顺序保持不变。
+    let index = 0;
+    edit(routes.map(route => route.source_id === sourceId ? ordered[index++] : route));
   }
 
   function toggleChannel(route: Draft, id: string, checked: boolean) {
@@ -107,28 +133,33 @@ export function useOrderedRules(initial: Route[], templates: RuleTemplate[], cha
     };
   }
 
-  function readRules(): Route[] {
-    return routes.map(({ key, conditions, ...route }, index) => {
+  function readRules(drafts = routes): Route[] {
+    return drafts.map(({ key, conditions, ...route }, index) => {
       try { return { ...route, conditions: JSON.parse(conditions.trim() || '[]') }; }
-      catch { throw new Error(`第 ${index + 1} 条规则：组合条件不是有效的 JSON`); }
+      catch { throw new DraftError('组合条件不是有效的 JSON', drafts[index]); }
     });
   }
 
   async function save() {
     setNotice('');
-    setError('');
+    setIssue(undefined);
     setBusy(true);
     try {
-      const incomplete = routes.findIndex(route => !route.id.trim() || !route.source_id || !route.event_type.trim() ||
-        route.targets?.some(target => !(target.kind === 'fixed_person' ? target.person_id
+      const incomplete = routes.find(route => !route.id.trim() || !route.source_id || !route.event_type.trim() ||
+        !route.channel_ids.length || route.targets?.some(target => !(target.kind === 'fixed_person' ? target.person_id
           : target.kind === 'group_chat' ? target.alias : target.field.trim())));
-      if (incomplete !== -1) throw new Error(`第 ${incomplete + 1} 条规则：请打开设置并填写必填字段`);
+      if (incomplete) throw new DraftError('请填写必填字段并至少选择一个投递渠道', incomplete);
       await saveRules(readRules());
+      setSaved(routes);
       setNotice('路由规则已保存');
-    } catch (err) { setError((err as Error).message); }
-    finally { setBusy(false); }
+    } catch (err) {
+      const message = (err as Error).message;
+      // 配置校验的索引指向提交的整表，而不是当前可见的来源分组。
+      const index = /^(?:配置\.)?rules\.?\[(\d+)\]/.exec(message)?.[1];
+      setIssue({ message, route: err instanceof DraftError ? err.route : index === undefined ? undefined : routes[Number(index)] });
+    } finally { setBusy(false); }
   }
 
-  return { routes, busy, notice, error, add, addExample, remove, move, change, toggleChannel,
+  return { routes, groups, dirtySources, busy, notice, issue, add, addExample, remove, move, change, toggleChannel,
     addTarget, updateTarget, removeTarget, choicesFor, readRules, save };
 }

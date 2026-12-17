@@ -113,7 +113,7 @@ def test_preview_sends_only_to_explicit_test_channel(serve, tmp_path):
 
 
 def test_preview_editors_in_browser(serve, tmp_path):
-    """核对两处预览的显式目标，并验证改动规则草稿会使旧预览失效。"""
+    """核对显式测试目标，并验证草稿或事件变化会同时清除旧预览和流水线高亮。"""
     with _receiver() as (formal, first), _receiver() as (test, second), serve() as client, sync_playwright() as playwright:
         _login(client, tmp_path)
         binding = _bind(client, formal)
@@ -138,6 +138,10 @@ def test_preview_editors_in_browser(serve, tmp_path):
         result = page.get_by_role('region', name='模拟结果')
         expect(result.get_by_text('unsaved：已匹配')).to_be_visible()
         expect(result.get_by_text(formal, exact=True)).to_be_visible()
+        flow = page.get_by_role('region', name='规则流水线')
+        highlights = flow.locator('[data-result]')
+        expect(highlights).to_have_count(1)
+        expect(highlights.first.get_by_text('已命中', exact=True)).to_be_visible()
         select = page.get_by_label('测试目标')
         send = page.get_by_role('button', name='测试发送', exact=True)
         expect(select).to_have_value('')
@@ -152,6 +156,7 @@ def test_preview_editors_in_browser(serve, tmp_path):
         page.get_by_label('规则标识').fill('edited-after-preview')
         page.get_by_role('button', name='完成编辑').click()
         expect(result).to_have_count(0)
+        expect(highlights).to_have_count(0)
         expect(send).to_have_count(0)
         assert not first and len(second) == 1
         # 扣住请求，在响应前编辑同一条路由的条件，确保旧结果不能重新出现。
@@ -168,6 +173,7 @@ def test_preview_editors_in_browser(serve, tmp_path):
         assert completed.value.json()['tasks']
         expect(simulate).to_be_enabled()
         expect(result).to_have_count(0)
+        expect(highlights).to_have_count(0)
         expect(send).to_have_count(0)
         page.get_by_label('模拟数据').select_option('paste')
         expect(send).to_have_count(0)
@@ -176,6 +182,10 @@ def test_preview_editors_in_browser(serve, tmp_path):
         page.get_by_role('button', name='模拟规则').click()
         expect(result.get_by_text('虚构操作人 向 lab/game', exact=False)).to_be_visible()
         expect(select).to_have_value('')
+        expect(highlights).to_have_count(1)
+        page.get_by_label('模拟数据').select_option(trace)
+        expect(highlights).to_have_count(0)
+        expect(result).to_have_count(0)
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         assert client.get(_RULES).json() == [saved]
         page.get_by_role('link', name='消息模板').click()

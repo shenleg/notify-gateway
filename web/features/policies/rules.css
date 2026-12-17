@@ -1,4 +1,13 @@
-/* 左侧规则流水线独立滚动；详情与模拟不占节点高度。 */
+/* 顶部切换事件源并统一保存，左侧规则流水线独立滚动。 */
+.rule-source-bar { @apply mb-3 flex min-w-0 flex-wrap items-end justify-between gap-x-4 gap-y-2 rounded-md border border-l-[3px] border-line border-l-accent bg-surface px-3 py-2.5; }
+.rule-source-bar label { @apply grid min-w-0 gap-1 text-xs font-semibold; width: min(100%, 22rem); }
+.rule-source-bar select { @apply w-full min-w-0; }
+.rule-save, .rule-save-issue { @apply flex min-w-0 flex-wrap items-center gap-2; }
+.rule-save span, .rule-order-hint { @apply text-xs text-muted; }
+.rule-save .success { @apply text-accent; }
+.rule-save-issue { @apply mb-3; }
+.rule-save-issue p { @apply m-0; overflow-wrap: anywhere; }
+.rule-order-hint { @apply mt-2 mb-0; }
 .admin .rules form { @apply grid items-start gap-2.5; }
 .rule-tools { @apply mb-2; }
 .rule-tools .route-help { @apply m-0 rounded-md border border-line bg-canvas px-2.5 py-1; }
@@ -12,6 +21,16 @@
 .rule-node[data-tone=stop] { --node-state: #8a550e; --node-tint: #fff1d9; }
 .rule-order { @apply z-0 grid size-[1.65rem] place-items-center rounded-full border border-line bg-surface font-mono text-[11px] text-muted; }
 .rule-node-card { @apply flex min-w-0 items-center gap-2 rounded-md border border-l-[3px] border-line bg-surface p-1.5; border-left-color: var(--node-state); }
+/* 只有本次模拟实际命中的节点使用整卡高亮，避免与平时的启用状态混淆。 */
+.rule-node[data-result=matched] { --node-state: #176046; --node-tint: #daf1e6; --result-surface: #edf8f2; --result-line: #93c8b2; }
+.rule-node[data-result=stopped] { --node-state: #815211; --node-tint: #ffe9bf; --result-surface: #fff7e7; --result-line: #d6b16a; }
+.rule-node:is([data-result=filtered], [data-result=unmatched], [data-result=skipped], [data-result=closed]) {
+  --node-state: #516074; --node-tint: #eaf0f4;
+}
+.rule-node:is([data-result=matched], [data-result=stopped]) :is(.rule-node-card, .rule-order) {
+  background-color: var(--result-surface); border-color: var(--result-line);
+}
+.rule-node:is([data-result=matched], [data-result=stopped]) .rule-node-card { border-left-color: var(--node-state); }
 .rule-node-card:hover { background: #fafdfe; }
 .rule-node[data-dragging] .rule-node-card { opacity: .45; }
 .rule-node[data-drop]::after { content: ''; @apply pointer-events-none absolute right-0 left-8 h-0.5 rounded-full bg-accent; }
@@ -28,8 +47,6 @@
 .rule-node-state::before { content: ''; @apply size-1.5 shrink-0 rounded-full bg-current; }
 .rule-node-actions { @apply flex shrink-0 items-center gap-0.5; }
 .config-workspace .rule-node-actions button { @apply min-h-7 px-1; }
-.rule-save { @apply mt-2 flex flex-wrap items-center justify-between gap-2; }
-.rule-save span { @apply text-xs text-muted; }
 .rule-settings { @apply grid gap-3 text-sm; }
 .rule-settings-note { @apply m-0 text-xs text-muted; }
 .rule-settings .rule-enable { @apply flex items-center gap-2; }

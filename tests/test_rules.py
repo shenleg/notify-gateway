@@ -224,14 +224,14 @@ def test_ordered_rules_form(serve, tmp_path):
         new_rule.get_by_label('匹配后停止').check()
         page.get_by_role('button', name='完成编辑').click()
         page.get_by_role('button', name='上移 release').click()
-        page.get_by_role('button', name='保存路由规则').click()
+        page.get_by_role('button', name='保存所有规则').click()
         expect(page.get_by_role('alert')).to_contain_text('第 1 条规则')
         assert client.get(_RULES).json() == [fallback]
         page.get_by_role('button', name='第 1 条规则设置：').click()
         first = page.get_by_role('group', name='第 1 条规则')
         first.get_by_label('组合条件（JSON）').fill('{"not":{"field":"actor","op":"regex","value":"-bot$"}}')
         page.get_by_role('button', name='完成编辑').click()
-        page.get_by_role('button', name='保存路由规则').click()
+        page.get_by_role('button', name='保存所有规则').click()
         expect(page.get_by_role('status').get_by_text('路由规则已保存')).to_be_visible()
         expected = [_rule(binding, id='release', conditions=condition,
                           channel_ids=[second, binding['channel_id']], stop=True), fallback]

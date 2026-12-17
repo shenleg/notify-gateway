@@ -20,7 +20,10 @@ export type SimulationDraft = { rules: Route[] };
 // 粘贴的 JSON 由服务端校验；前端只区分两种输入方式。
 export type SimulationEvent = { event: unknown; trace_id?: never } | { trace_id: string; event?: never };
 export type SimulationInput = SimulationDraft & SimulationEvent;
+export type RuleMatchResult = {
+  rule_id: string; status: 'matched' | 'stopped' | 'filtered' | 'unmatched' | 'closed'; reason: string;
+};
 export type Plan = {
-  reason: string; results: { rule_id: string; reason: string }[];
+  reason: string; results: RuleMatchResult[];
   tasks: { rule_id: string; channel_id: string; address: string; target_kind?: string; target_id?: string; message: string; subject: string | null }[];
 };

@@ -16,11 +16,10 @@ export function RuleSettings({ route, index, sources, people, groups, editor, on
   return <Drawer open title={`第 ${index + 1} 条规则设置`} closeLabel="关闭设置" onClose={onClose}>
     <fieldset className="rule-settings" disabled={editor.busy}>
       <legend className="sr-only">第 {index + 1} 条规则</legend>
-      <p className="rule-settings-note">修改保留在草稿中，保存路由规则后生效。</p>
+      <p className="rule-settings-note">修改保留在草稿中，点击「保存所有规则」后生效。</p>
       <div className="route-fields">
         <label>规则标识<input required value={route.id} maxLength={128} onChange={e => change({ id: e.target.value })} /></label>
         <label>规则来源<select required value={route.source_id} onChange={e => change({ source_id: e.target.value })}>
-          <option value="">请选择事件源</option>
           {sources.map(s => <option key={s.id} value={s.id}>{s.name}{!s.enabled && '（已停用）'}</option>)}
         </select></label>
         <label>事件类型<input required value={route.event_type} placeholder="build.failed" onChange={e => change({ event_type: e.target.value })} /></label>
@@ -29,7 +28,7 @@ export function RuleSettings({ route, index, sources, people, groups, editor, on
           {choices.templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
         </select></label>
       </div>
-      {editor.error && <p role="alert">{editor.error}</p>}
+      {editor.issue?.route?.key === route.key && <p role="alert">{editor.issue.message}</p>}
       <label>组合条件（JSON）<textarea rows={4} spellCheck={false} value={route.conditions}
         onChange={e => change({ conditions: e.target.value })} /></label>
       <details className="route-help">
