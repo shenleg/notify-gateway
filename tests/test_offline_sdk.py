@@ -176,9 +176,8 @@ def test_download_to_offline_external_delivery(tmp_path):
             assert client.get('/api/admin/channels').raise_for_status().json() == []
             page = login_page(browser, client)
             page.get_by_role('link', name='事件源', exact=True).click()
-            heading = page.get_by_role('heading', name='离线构建来源 · 2.0.0')
-            form = heading.locator('..')
-            expect(heading).to_be_visible()
+            form = page.get_by_role('region', name='离线构建来源', exact=True)
+            expect(form.get_by_role('heading', name='离线构建来源 · 2.0.0')).to_be_visible()
             for error in ('标识重复', '缺少依赖', '接口版本不兼容'):
                 expect(page.get_by_text(error, exact=False).first).to_be_visible()
             diagnostics = client.get('/api/admin/logs/system').raise_for_status().text
