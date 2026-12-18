@@ -1,4 +1,4 @@
-/* 账号归属、联系人和可增删的群聊映射按紧凑清单排布。 */
+/* 人员目录的账号核对、联系人清单及通讯录编辑表单布局。 */
 .people { overflow-wrap: anywhere; }
 .people .person-editor { @apply grid gap-3; grid-template-columns: minmax(0, 1fr); }
 .person-fields, .person-actions { @apply flex items-end gap-2.5; }
@@ -8,11 +8,7 @@
 .person-actions > :first-child { @apply mr-auto; }
 .person-result { @apply mt-3 rounded-md border border-line bg-canvas px-3 py-2.5; }
 .person-contacts { @apply flex flex-wrap gap-x-4 gap-y-1; }
-.group-directory form { @apply block; }
-.group-entries { @apply grid gap-2; }
-.group-entry { @apply grid items-end gap-2 rounded-md border border-line bg-canvas p-2.5; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; }
-.group-entry button { @apply justify-self-start; }
+form.group-editor { @apply grid gap-3; }
 @media (max-width: 45rem) {
   .person-fields { @apply flex-col items-stretch; }
-  .group-entry { grid-template-columns: minmax(0, 1fr); }
 }

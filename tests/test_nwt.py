@@ -498,6 +498,7 @@ def test_browser_group_directory_rule_and_partial_disposition(serve, tmp_path):
         page.get_by_role('button', name='保存通讯录').click()
         expect(page.get_by_text('群聊通讯录已保存')).to_be_visible()
         expected = [{'alias': 'team', 'group_id': 'browser-group-id'}]
+        expect(page.get_by_role('article', name='team')).to_contain_text('browser-group-id')
         assert yaml.safe_load((tmp_path / 'config/gateway.yaml').read_text())['group_chats'] == expected
         assert client.get(_GROUPS).raise_for_status().json() == expected
         assert 'group_chats.update' in client.get('/api/admin/audit').raise_for_status().text
