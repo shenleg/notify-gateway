@@ -59,8 +59,17 @@ def test_source_config_and_audit(serve, tmp_path):
         audit = client.get('/api/admin/audit')
         assert [e['action'] for e in audit.json() if e['action'].startswith('source.')] == [
             'source.rotate', 'source.disable', 'source.create', 'source.create']
+        credentials = client.post(path + '/credentials').raise_for_status()
+        assert credentials.json() == {'secret': new_secret} and credentials.headers['cache-control'] == 'no-store'
+        assert client.post(f'{_SOURCES}/{two}/credentials').raise_for_status().json() == {'secret': 'fictional-source-beta'}
+        assert client.post(path + '/credentials', headers={'Origin': 'http://foreign.test'}).status_code == 403
+        audit = client.get('/api/admin/audit').raise_for_status()
+        assert audit.json()[0]['action'] == 'source.credentials.view'
+        assert audit.json()[0]['details'] == {'source_id': two}
         for secret in (_SECRET, 'fictional-source-beta', new_secret):
             assert secret not in config + sources.text + rotated.text + audit.text
+        client.post('/api/admin/logout').raise_for_status()
+        assert client.post(path + '/credentials').status_code == 401
 
 
 # 根据 Gitea 28.1.0 原生 JSON Push 的字段构造；提交时间不等于推送时间。
@@ -252,11 +261,12 @@ def test_receive_storage_failure(serve, tmp_path):
 
 
 def test_source_form_and_records(serve, tmp_path):
-    """手机宽度下完成双实例接入、启停与轮换，按页面地址上报并从事件记录追踪。"""
+    """手机宽度下验证编辑、查看复制及换密，原地址仍可上报并追踪。"""
     with serve() as client, sync_playwright() as playwright:
         _login(client, tmp_path)
         browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
-        page = browser.new_page(viewport={'width': 390, 'height': 844})
+        page = browser.new_page(viewport={'width': 390, 'height': 844},
+                                permissions=['clipboard-read', 'clipboard-write'])
         origin = str(client.base_url).rstrip('/')
         page.goto(origin)
         page.get_by_label('管理员账号').fill(_ACCOUNT['username'])
@@ -278,13 +288,53 @@ def test_source_form_and_records(serve, tmp_path):
         expect(card.get_by_text('application/json')).to_be_visible()
         card.get_by_role('button', name='停用').click()
         card.get_by_role('button', name='启用').click()
-        card.get_by_text('更换密钥', exact=True).click()
+        card.get_by_role('button', name='编辑').click()
+        editor = page.get_by_role('dialog', name='编辑事件源')
+        name = editor.get_by_label('实例名称')
+        expect(name).to_have_value('研发')
+        expect(editor.get_by_label('Webhook 密钥', exact=True)).to_have_value('')
+        visible = editor.get_by_role('textbox', name='当前 Webhook 密钥', exact=True)
+        expect(visible).to_have_count(0)
+        editor.get_by_role('button', name='查看当前凭据').click()
+        expect(visible).to_have_value(_SECRET)
+        editor.get_by_role('button', name='复制当前 Webhook 密钥').click()
+        expect(editor.get_by_role('status')).to_have_text('已复制')
+        assert page.evaluate('navigator.clipboard.readText()') == _SECRET
+        # 模拟内网 HTTP 不提供 Clipboard API，仍应能用复制按钮取到原值。
+        page.evaluate("async () => { await navigator.clipboard.writeText(''); Object.defineProperty(navigator, 'clipboard', {value: undefined, configurable: true}); }")
+        editor.get_by_role('button', name='复制当前 Webhook 密钥').click()
+        page.evaluate('delete navigator.clipboard')
+        assert page.evaluate('navigator.clipboard.readText()') == _SECRET
+        editor.get_by_role('button', name='隐藏当前凭据').click()
+        expect(visible).to_have_count(0)
+        editor.get_by_role('button', name='查看当前凭据').click()
+        expect(visible).to_have_value(_SECRET)
+        name.fill('未保存的名称')
+        page.keyboard.press('Escape')
+        expect(card.get_by_role('button', name='编辑')).to_be_focused()
+        card.get_by_role('button', name='编辑').click()
+        expect(visible).to_have_count(0)
+        expect(name).to_have_value('研发')
+        name.fill('   ')
+        editor.get_by_role('button', name='保存事件源').click()
+        expect(editor.get_by_role('alert')).to_have_text('请检查输入格式和长度')
+        name.fill('  研发主站  ')
+        editor.get_by_role('button', name='保存事件源').click()
+        card = page.get_by_role('article', name='研发主站')
+        expect(card.get_by_text('事件源已保存')).to_be_visible()
+        expect(card.get_by_text(address, exact=True)).to_be_visible()
+        receipt = _push(client, one['id']).raise_for_status().json()
+        [renamed, unchanged] = client.get(_SOURCES).raise_for_status().json()
+        assert renamed == one | {'name': '研发主站'} and unchanged == two
+        assert client.get('/api/admin/audit').raise_for_status().json()[0]['action'] == 'source.update'
+        card.get_by_role('button', name='编辑').click()
         new = 'fictional-ui-new'
-        card.get_by_label('新密钥').fill(new)
-        card.get_by_role('button', name='保存密钥').click()
-        expect(card.get_by_text('密钥已更换')).to_be_visible()
+        editor.get_by_label('Webhook 密钥').fill(new)
+        editor.get_by_role('button', name='保存事件源').click()
+        expect(card.get_by_text('事件源已保存')).to_be_visible()
         assert new not in page.content()
-        receipt = _push(client, one['id'], new).raise_for_status().json()
+        assert _push(client, one['id']).status_code == 401
+        _push(client, one['id'], new).raise_for_status()
         _records(client)
         page.get_by_role('link', name='事件记录', exact=True).click(timeout=4000)
         expect(page.get_by_label('实例名称', exact=True)).to_have_count(0)

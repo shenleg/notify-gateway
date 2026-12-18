@@ -4,6 +4,7 @@ import { CatalogRow, PanelHeading } from '../../shared/ui/workspace';
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/api';
 import { Badge, Button, Empty, Loading } from '../../shared/ui/controls';
+import { InstanceDeleteButton } from '../../shared/ui/InstanceDeleteButton';
 
 type Instance = { id: string; type: 'nwt'; name: string; url: string; enabled: boolean; auth: 'bearer' };
 type Member = { submitted: boolean; transport_acknowledged: boolean; skipped: boolean; has_error: boolean };
@@ -103,6 +104,11 @@ export function NwtChannels() {
             await api(`${endpoint}/${item.id}/health`, 'POST');
             await loadChecks();
           })}><Activity aria-hidden="true" />检查连接</Button>
+          <InstanceDeleteButton kind="投递渠道" name={item.name} disabled={busy} onDelete={async () => {
+            await api(`admin/channels/${encodeURIComponent(item.id)}`, 'DELETE');
+            if (instance === item.id) { setInstance(''); setTarget(''); }
+            setInstances(current => current.filter(channel => channel.id !== item.id));
+          }} />
         </>} />)}</div>
       {instances.some(item => item.enabled) && <form onSubmit={event => {
         event.preventDefault();

@@ -214,6 +214,10 @@ def _recovery_retry(request: Request, delivery_id: str, choice: _RecoveryChoice)
     with request.app.state.store.transaction() as db:
         if delivery_mode(db, delivery_id) == 'closed':
             raise HTTPException(409, '此投递任务的通知已关闭')
+        task = db.execute("SELECT channel_id FROM deliveries WHERE delivery_id=? AND status='recovery_hold'",
+                          (delivery_id,)).fetchone()
+        if task and not any(item['id'] == task['channel_id'] for item in request.app.state.store.read_config()['channels']):
+            raise HTTPException(409, '原投递渠道已不存在')
         # 按投递标识原子领取确认，避免重复点击或并发请求多次入队。
         selected = db.execute("""UPDATE deliveries SET status='pending'
                                  WHERE delivery_id=? AND status='recovery_hold'

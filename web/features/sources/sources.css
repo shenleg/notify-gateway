@@ -6,7 +6,8 @@
 .sources .catalog-body p { margin: 0; }
 .sources .panel-heading p { margin: 2px 0 0; }
 .sources form { @apply gap-2; }
-.admin form.adapter-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); align-items: end; margin-top: 12px; }
+:is(.admin, .source-editor) form.adapter-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); align-items: end; margin-top: 12px; }
+.source-editor form { overflow-wrap: anywhere; }
 .adapter-form small { font-weight: 400; color: var(--color-muted); }
 :is(.sources, .events) pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .sources details > div { margin-block: 8px; }

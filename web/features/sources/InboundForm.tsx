@@ -14,12 +14,12 @@ const example: Mapping = {
 };
 
 type Props = {
-  initial?: Mapping; auth?: string; busy: boolean;
+  initial?: Mapping; initialName?: string; auth?: string; busy: boolean;
   save: (values: object) => Promise<void>;
 };
 
-/** 生成入站创建或编辑表单。initial、auth 为原配置，busy 时禁用提交；解析或 save 失败就地提示。 */
-export function InboundForm({ initial, auth, busy, save }: Props) {
+/** 生成入站表单；编辑时传入原映射、名称和认证方式，解析或 save 失败就地提示。 */
+export function InboundForm({ initial, initialName, auth, busy, save }: Props) {
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const mapping = initial ?? example;
@@ -30,17 +30,17 @@ export function InboundForm({ initial, auth, busy, save }: Props) {
     setError('');
     setSaved(false);
     try {
-      await save({ ...(!initial && { name, type: 'webhook' }), settings: { auth, ...(secret && { secret }) },
+      await save({ name, ...(!initial && { type: 'webhook' }), settings: { auth, ...(secret && { secret }) },
         mapping: { ...paths, types: JSON.parse(String(types)), fields: JSON.parse(String(fields)) } });
-      const credential = form.elements.namedItem('secret');
-      if (credential instanceof HTMLInputElement) credential.value = '';
-      if (!initial) form.reset();
-      setSaved(true);
+      if (!initial) {
+        form.reset();
+        setSaved(true);
+      }
     } catch (err) {
       setError(err instanceof SyntaxError ? '请检查类型和业务字段映射的 JSON 格式' : (err as Error).message);
     }
   }}>
-    {!initial && <label>来源名称<input name="name" required maxLength={64} /></label>}
+    <label>{initial ? '实例名称' : '来源名称'}<input name="name" defaultValue={initialName} required maxLength={64} /></label>
     <label>认证方式<select name="auth" defaultValue={auth ?? 'bearer'}>
       <option value="bearer">Bearer 令牌</option><option value="hmac-sha256">HMAC-SHA256</option>
     </select></label>
@@ -57,8 +57,8 @@ export function InboundForm({ initial, auth, busy, save }: Props) {
       defaultValue={JSON.stringify(mapping.fields, null, 2)} /></label>
     <p>路径用点分隔。业务标识须在重投时保持不变。字符串数组可直接映射，例如 <code>{'{"recipients":{"path":"to_users"}}'}</code>，用于动态人员投递。</p>
     <p>标量业务字段可在 path 旁添加 transform（trim、upper、lower、string），或使用 <code>{'{"constant":"qa"}'}</code>。</p>
-    <Button busy={busy}>{initial ? '保存映射' : '创建入站实例'}</Button>
+    <Button busy={busy}>{initial ? '保存事件源' : '创建入站实例'}</Button>
     {error && <span role="alert">{error}</span>}
-    {saved && <span role="status" className="success">{initial ? '映射已保存' : '实例已创建，请按需启用'}</span>}
+    {saved && <span role="status" className="success">实例已创建，请按需启用</span>}
   </form>;
 }

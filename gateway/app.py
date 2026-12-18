@@ -18,6 +18,7 @@ from gateway.records import logs, overview, retention, trace
 from gateway.runtime import auth, config, development
 from gateway.runtime.config_schema import ConfigError
 from gateway.runtime.store import Store
+from . import instance_routes
 from .adapter_sdk import ChannelManifest, SourceManifest, discover
 
 
@@ -111,6 +112,7 @@ def create_app() -> FastAPI:
     admin.include_router(nwt_admin.admin)
     admin.include_router(config.admin)
     admin.include_router(sources.admin)
+    admin.include_router(instance_routes.admin)
     admin.include_router(templates.admin)
     admin.include_router(people.admin)
     admin.include_router(targets.admin)

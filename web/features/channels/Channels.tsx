@@ -6,12 +6,8 @@ import { AdapterFields, readAdapterSettings, type Manifest } from '../../shared/
 import { api } from '../../shared/api/api';
 import { NwtChannels } from './NwtChannels';
 import { Badge, Button, Empty, Loading } from '../../shared/ui/controls';
-
-type Protocol = {
-  method?: 'POST' | 'PUT' | 'PATCH'; body_format?: 'json' | 'form' | 'text';
-  headers?: Record<string, string>; body_template?: string; timeout_seconds?: number;
-  signature_header?: string; success?: { field: string; value: string | boolean | number | null };
-};
+import { InstanceDeleteButton } from '../../shared/ui/InstanceDeleteButton';
+import { readProtocol, type Protocol } from './channelProtocol';
 const authNames = { none: '无认证', bearer: 'Bearer', basic: 'Basic', header: '自定义认证头' };
 type Channel = {
   id: string; type: string; name: string; enabled: boolean;
@@ -20,27 +16,6 @@ type Channel = {
   protocol?: Protocol; settings?: Record<string, string>;
 };
 
-function readProtocol(data: FormData): Protocol {
-  const headers = String(data.get('headers')).trim();
-  const field = String(data.get('success_field')).trim();
-  const expected = String(data.get('success_value')).trim();
-  let parsedHeaders;
-  let value;
-  try { parsedHeaders = headers ? JSON.parse(headers) : undefined; }
-  catch { throw new Error('普通请求头须填写 JSON 对象'); }
-  if (field || expected) {
-    if (!field || !expected) throw new Error('成功字段路径和成功值须同时填写');
-    try { value = JSON.parse(expected); }
-    catch { throw new Error('成功值须填写有效的 JSON 标量'); }
-  }
-  const body = String(data.get('body_template'));
-  return {
-    method: data.get('method') as Protocol['method'], body_format: data.get('body_format') as Protocol['body_format'],
-    timeout_seconds: Number(data.get('timeout_seconds')), headers: parsedHeaders,
-    body_template: body || undefined, signature_header: String(data.get('signature_header')).trim() || undefined,
-    success: field ? { field, value } : undefined,
-  };
-}
 type TestRecord = {
   id: number; name: string; time: string; status: string; detail: string; http_status: number | null;
 };
@@ -214,8 +189,13 @@ function StandardChannels() {
         status={<Badge tone={!available(channel) ? 'warning' : channel.enabled ? 'success' : 'neutral'}>
           {!available(channel) ? '适配器不可用' : channel.enabled ? '已启用' : '已停用'}</Badge>}
         description={<><code>{endpoint(channel)}</code>{channel.type === 'smtp' && ' · SMTP'}{channel.type === 'webhook' && ` · ${authNames[(channel.auth ?? 'none') as keyof typeof authNames]}`}</>}
-        actions={<Button variant="secondary" aria-label={`编辑${channel.name}`} disabled={busy || !available(channel)}
-          onClick={() => edit(channel)}><Pencil aria-hidden="true" />编辑</Button>} />)}</div>
+        actions={<><Button variant="secondary" aria-label={`编辑${channel.name}`} disabled={busy || !available(channel)}
+          onClick={() => edit(channel)}><Pencil aria-hidden="true" />编辑</Button>
+          <InstanceDeleteButton kind="投递渠道" name={channel.name} disabled={busy} onDelete={async () => {
+            await api(`admin/channels/${encodeURIComponent(channel.id)}`, 'DELETE');
+            if (target === channel.id) { setTarget(''); setAddress(''); }
+            setChannels(current => current.filter(item => item.id !== channel.id));
+          }} /></>} />)}</div>
       {channels.length > 0 && <form className="channel-test" onSubmit={event => {
         event.preventDefault();
         if (!target) return;

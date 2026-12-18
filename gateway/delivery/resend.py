@@ -21,8 +21,11 @@ class _Selection(BaseModel, extra='forbid'):
 
 
 def blocked_reason(status: str, next_retry_at: str | None, recovery_status: str | None,
-                   control_mode: str = 'open', *, channel_type: str | None = None) -> str | None:
-    """根据任务状态、时间、恢复来源及有效通知控制返回不可补发原因；可补发时返回空，不抛异常。"""
+                   control_mode: str = 'open', *, channel_type: str | None = None,
+                   channel_exists: bool = True) -> str | None:
+    """返回任务不可补发的原因，包含原渠道缺失；可补发时返回 None，不抛异常。"""
+    if status == 'recovery_hold' and not channel_exists:
+        return 'channel_missing'
     if channel_type == 'nwt' and (status in ('partial', 'unknown')
                                   or status == 'recovery_hold' and recovery_status in ('sending', 'unknown')):
         return 'nwt_receipt_check'
@@ -34,7 +37,9 @@ def blocked_reason(status: str, next_retry_at: str | None, recovery_status: str 
         # 恢复确认不授权普通补发，后者会让失败任务重新入队。
         if recovery_status:
             return 'recovery_confirmed'
-        return 'notification_closed' if control_mode == 'closed' else None
+        if control_mode == 'closed':
+            return 'notification_closed'
+        return None if channel_exists else 'channel_missing'
     return status
 
 
@@ -44,20 +49,24 @@ def _resend(request: Request, scope: _Selection | _EventScope):
     queued = []
     skipped = []
     with store.transaction() as db:
+        channel_ids = {item['id'] for item in store.read_config()['channels']}
         if isinstance(scope, _EventScope):
-            rows = db.execute('''SELECT d.delivery_id, d.status, d.next_retry_at, d.recovery_status, d.channel_type FROM notifications n
+            rows = db.execute('''SELECT d.delivery_id, d.status, d.next_retry_at, d.recovery_status,
+                                        d.channel_type, d.channel_id FROM notifications n
                                  JOIN deliveries d ON d.notification_id=n.notification_id
                                  WHERE n.trace_id=? ORDER BY d.rowid''', (scope.trace_id,)).fetchall()
             candidates = {row['delivery_id']: row for row in rows}
             audit_scope = {'trace_id': scope.trace_id}
         else:
             candidates = {delivery_id: db.execute(
-                'SELECT status, next_retry_at, recovery_status, channel_type FROM deliveries WHERE delivery_id=?', (delivery_id,)).fetchone()
+                '''SELECT status, next_retry_at, recovery_status, channel_type, channel_id
+                   FROM deliveries WHERE delivery_id=?''', (delivery_id,)).fetchone()
                 for delivery_id in dict.fromkeys(scope.delivery_ids)}
             audit_scope = {'delivery_ids': list(candidates)}
         for delivery_id, row in candidates.items():
             reason = blocked_reason(row['status'], row['next_retry_at'], row['recovery_status'],
-                                    delivery_mode(db, delivery_id), channel_type=row['channel_type']) if row else 'missing'
+                                    delivery_mode(db, delivery_id), channel_type=row['channel_type'],
+                                    channel_exists=row['channel_id'] in channel_ids) if row else 'missing'
             if reason is not None:
                 skipped.append({'delivery_id': delivery_id, 'reason': reason})
                 continue

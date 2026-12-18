@@ -39,7 +39,7 @@ def _event(row):
     return json.loads(record.pop('envelope')) | record | {'rule_results': json.loads(results) if results else []}
 
 
-def _tasks(db, rows):
+def _tasks(db, rows, channel_ids):
     records = []
     for row in rows:
         record = dict(row)
@@ -51,7 +51,8 @@ def _tasks(db, rows):
         mode = delivery_mode(db, row['delivery_id'])
         record['control_mode'] = mode
         record['resend_blocked_reason'] = blocked_reason(
-            row['status'], row['next_retry_at'], row['recovery_status'], mode, channel_type=row['channel_type'])
+            row['status'], row['next_retry_at'], row['recovery_status'], mode, channel_type=row['channel_type'],
+            channel_exists=row['channel_id'] in channel_ids)
         attempts = [dict(attempt) for attempt in db.execute(
             'SELECT * FROM attempts WHERE delivery_id=? ORDER BY id', (row['delivery_id'],))]
         for attempt in attempts:
@@ -126,7 +127,8 @@ def query_records(store: Store, kind: str, filters: Mapping[str, str], *,
             query += ' LIMIT ? OFFSET ?'
             params.extend((-1 if limit is None else limit, offset))
         rows = db.execute(query, params)
-        records = (_event(row) if kind == 'events' else _tasks(db, (row,))[0] for row in rows)
+        channel_ids = {item['id'] for item in store.read_config()['channels']} if kind == 'deliveries' else set()
+        records = (_event(row) if kind == 'events' else _tasks(db, (row,), channel_ids)[0] for row in rows)
         safe = (redact(record, store.sensitive_fields) for record in records)
         if keyword:
             # 先脱敏再搜索，分页和导出不能成为探测隐藏字段的旁路。
@@ -174,7 +176,8 @@ def _timeline(request, *, trace_id=None, delivery_id=None):
             raise HTTPException(404, '没有此事件记录')
         event = _event(row)
         raw = event.pop('raw_payload')
-        tasks = _tasks(db, db.execute(_TASK + ' WHERE n.trace_id=? ORDER BY d.rowid', (trace_id,)))
+        channel_ids = {item['id'] for item in store.read_config()['channels']}
+        tasks = _tasks(db, db.execute(_TASK + ' WHERE n.trace_id=? ORDER BY d.rowid', (trace_id,)), channel_ids)
     rule = {'outcome': event['outcome'] or event['status'], 'reason': event['reason']}
     steps = [{'kind': 'received', 'time': event['received_at']}]
     if event['reason']:

@@ -130,7 +130,7 @@ def test_configured_source_failure_is_local(serve, tmp_path, install):
 
 
 def test_external_settings(serve, tmp_path, install):
-    """按声明校验字段，默认关闭；普通设置与 YAML 一致，凭据可独立轮换且不回显。"""
+    """按清单校验设置；轮换后可单独查看凭据，但列表、YAML 和审计仍不包含原值。"""
     install()
     with serve() as client:
         _login(client, tmp_path)
@@ -146,6 +146,7 @@ def test_external_settings(serve, tmp_path, install):
         assert client.patch(path, json={'settings': {'other': 'a'}}).status_code == 422
         changed = client.patch(path, json={'settings': {'site': 'beta', 'signing': _KEY + '-new'},
                                            'enabled': True}).raise_for_status()
+        assert client.post(path + '/credentials').raise_for_status().json() == {'signing': _KEY + '-new'}
         public = client.get(_SOURCES)
         config = (tmp_path / 'config/gateway.yaml').read_text()
         assert public.json() == yaml.safe_load(config)['sources'] == [one | {
@@ -234,7 +235,7 @@ def test_signed_event_after_enable_and_restart(serve, tmp_path, install):
 
 
 def test_dynamic_form_and_tracking(serve, tmp_path, install):
-    """临时增加未编译进前端的字段，在窄屏表单配置、启用、更新并追踪来源事件。"""
+    """窄屏下按清单配置并编辑外置事件源，原地址和签名密钥仍可接收事件。"""
     fields = json.loads((_SAMPLE / 'manifest.json').read_bytes())['settings']
     install(settings=fields | {'tenant': {'label': '租户代号'}})
     install('legacy', id='legacy', api_version=42)
@@ -265,11 +266,22 @@ def test_dynamic_form_and_tracking(serve, tmp_path, install):
         expect(secret).to_have_value('')
         card.get_by_role('button', name='启用').click()
         expect(card.get_by_text('已启用')).to_be_visible()
-        card.get_by_text('编辑设置').click()
-        expect(card.get_by_label('签名密钥')).to_have_value('')
-        card.get_by_label('站点名称').fill('qa-updated')
-        card.get_by_role('button', name='保存设置').click()
-        expect(card.get_by_text('设置已保存')).to_be_visible()
+        address = card.locator('.catalog-description').inner_text()
+        card.get_by_role('button', name='编辑').click()
+        editor = page.get_by_role('dialog', name='编辑事件源')
+        expect(editor.get_by_label('签名密钥')).to_have_value('')
+        editor.get_by_role('button', name='查看当前凭据').click()
+        expect(editor.get_by_role('textbox', name='当前签名密钥', exact=True)).to_have_value(_KEY)
+        expect(editor.get_by_role('group', name='当前凭据').get_by_role('textbox')).to_have_count(1)
+        editor.get_by_role('button', name='隐藏当前凭据').click()
+        expect(editor.get_by_label('实例名称')).to_have_value('研发构建')
+        expect(editor.get_by_label('站点名称')).to_have_value('qa')
+        editor.get_by_label('实例名称').fill('研发构建主站')
+        editor.get_by_label('站点名称').fill('qa-updated')
+        editor.get_by_role('button', name='保存事件源').click()
+        card = page.get_by_role('article', name='研发构建主站')
+        expect(card.get_by_text('事件源已保存')).to_be_visible()
+        expect(card.get_by_text(address, exact=True)).to_be_visible()
         assert _KEY not in page.content()
         [source] = yaml.safe_load((tmp_path / 'config/gateway.yaml').read_text())['sources']
         assert source['settings'] == {'tenant': 'tenant-a', 'site': 'qa-updated'}

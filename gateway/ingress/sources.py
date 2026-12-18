@@ -7,11 +7,11 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from gateway.adapter_sdk import Adapter, InvalidField, SourceManifest, SourceRequest
+from gateway.adapter_sdk import Adapter, SourceManifest
 from gateway.processing import events
 from gateway.runtime import adapter_settings
 from gateway.runtime.config_schema import ConfigError
-from . import gitea, inbound
+from . import gitea, inbound, source_credentials, source_request
 
 hooks = APIRouter()
 _PARSERS = {'gitea': gitea.parse}
@@ -51,7 +51,7 @@ def check_secrets(config: dict, db: sqlite3.Connection, adapters: dict[str, Adap
             except ValueError as exc:
                 raise ConfigError(f'sources[{index}].settings：{exc}') from None
         elif source['type'] == 'gitea' and source['enabled']:
-            if not db.execute('SELECT 1 FROM auth.source_secrets WHERE source_id=?', (source['id'],)).fetchone():
+            if source_credentials.read_gitea(db, source['id']) is None:
                 raise ConfigError(f'sources[{index}].id：请在事件源表单为该实例设置密钥')
 
 
@@ -88,6 +88,7 @@ class InboundConfig(_InboundSource):
 
 
 class _Changes(BaseModel, extra='forbid'):
+    name: str | None = Field(default=None, min_length=1, max_length=64, pattern=r'\S')
     mapping: inbound.Mapping | None = None
     settings: dict[str, str] | None = None
     enabled: bool | None = Field(default=None, strict=True)
@@ -96,9 +97,7 @@ class _Changes(BaseModel, extra='forbid'):
 
 def initialize(db: sqlite3.Connection) -> None:
     """在启动事务 db 中准备事件源凭据表；无返回值，数据库错误透传。"""
-    adapter_settings.initialize(db)
-    db.execute('''CREATE TABLE IF NOT EXISTS auth.source_secrets (
-        source_id TEXT PRIMARY KEY, secret TEXT NOT NULL)''')
+    source_credentials.initialize(db)
 
 
 def _find(config, source_id):
@@ -129,6 +128,19 @@ def _list(request: Request):
     return result
 
 
+@admin.post('/{source_id}/credentials')
+def _credentials(request: Request, source_id: str):
+    store = request.app.state.store
+    with store.transaction() as db:
+        source = _find(store.read_config(), source_id)
+        adapter = _adapter(source, request.app.state.source_adapters)
+        if not adapter and source['type'] not in _PARSERS:
+            raise HTTPException(422, '来源适配器不可用')
+        credentials = source_credentials.read_source(db, source, adapter.manifest if adapter else None)
+        store.audit(db, request.state.actor, 'source.credentials.view', details={'source_id': source_id})
+    return credentials
+
+
 def _save_settings(request, db, source, settings):
     adapter = _adapter(source, request.app.state.source_adapters)
     if not adapter:
@@ -156,7 +168,7 @@ def _create(request: Request, value: _NewSource | _InboundSource | _ExternalSour
             if value.enabled:
                 store.audit(db, request.state.actor, 'source.enable')
         else:
-            db.execute('INSERT INTO auth.source_secrets VALUES (?, ?)', (source['id'], value.secret))
+            source_credentials.set_gitea(db, source['id'], value.secret)
         store.audit(db, request.state.actor, 'source.create')
         store.write_config(config)
     return source
@@ -164,12 +176,15 @@ def _create(request: Request, value: _NewSource | _InboundSource | _ExternalSour
 
 @admin.patch('/{source_id}')
 def _change(request: Request, source_id: str, value: _Changes):
-    if value.enabled is None and value.secret is None and not value.settings and value.mapping is None:
-        raise HTTPException(422, '请选择启停状态或填写新密钥')
+    if all(field is None for field in (value.name, value.enabled, value.secret, value.mapping)) and not value.settings:
+        raise HTTPException(422, '请提供要修改的事件源配置')
     store = request.app.state.store
     with store.transaction() as db:
         config = store.read_config()
         source = _find(config, source_id)
+        updated = value.name is not None and source['name'] != value.name.strip()
+        if updated:
+            source['name'] = value.name.strip()
         if value.mapping is not None:
             if source['type'] != 'webhook':
                 raise HTTPException(422, '仅通用入站支持字段映射')
@@ -179,58 +194,24 @@ def _change(request: Request, source_id: str, value: _Changes):
             sensitive = _save_settings(request, db, source, settings)
             if settings.keys() & sensitive:
                 store.audit(db, request.state.actor, 'source.rotate')
-            if value.mapping is not None or settings.keys() - sensitive:
-                store.audit(db, request.state.actor, 'source.update')
+            updated = updated or value.mapping is not None or bool(settings.keys() - sensitive)
+        if updated:
+            store.audit(db, request.state.actor, 'source.update')
         if value.secret is not None:
             if source['type'] not in _PARSERS:
                 raise HTTPException(422, '请使用适配器声明的凭据字段')
-            db.execute('INSERT OR REPLACE INTO auth.source_secrets VALUES (?, ?)', (source_id, value.secret))
+            source_credentials.set_gitea(db, source_id, value.secret)
             store.audit(db, request.state.actor, 'source.rotate')
         if value.enabled is not None:
             source['enabled'] = value.enabled
             store.audit(db, request.state.actor, 'source.enable' if value.enabled else 'source.disable')
-        if value.enabled is not None or value.settings or value.mapping is not None:
+        if updated or value.enabled is not None or value.settings:
             store.write_config(config)
     return {'id': source_id, 'enabled': source['enabled']}
 
 
-async def _raw(request: Request) -> bytes:
-    body = bytearray()
-    async for chunk in request.stream():
-        # 未验签请求也会消耗内存，按实际流量限制单次接入为 10 MiB。
-        if len(body) + len(chunk) > 10 * 1024 * 1024:
-            raise HTTPException(413, '请求体过大')
-        body.extend(chunk)
-    return bytes(body)
-
-
-def _from_adapter(request, db, source, body):
-    adapter = _adapter(source, request.app.state.source_adapters)
-    if not adapter:
-        raise HTTPException(503, '来源适配器不可用')
-    try:
-        settings = adapter_settings.read(db, 'source', source, adapter.manifest)
-    except ValueError:
-        raise HTTPException(503, '来源适配器设置不完整') from None
-    try:
-        event = adapter.handler(SourceRequest(dict(request.headers), body, settings))
-    except PermissionError:
-        raise HTTPException(401, '验签失败') from None
-    except InvalidField as exc:
-        raise HTTPException(422, f'{exc.path} 缺失或格式错误') from None
-    except ValueError:
-        raise HTTPException(422, '来源报文格式或操作错误') from None
-    except (Exception, SystemExit):
-        # 不把适配器异常正文传给上报方或服务端日志。
-        raise HTTPException(503, '来源适配器处理失败') from None
-    try:
-        return adapter.manifest.event_data(event), adapter.manifest.sensitive_fields
-    except ValueError:
-        raise HTTPException(503, '来源适配器事件与清单不符') from None
-
-
 @hooks.post('/{source_id}', status_code=202)
-def _receive(source_id: str, request: Request, body: bytes = Depends(_raw)):
+def _receive(source_id: str, request: Request, body: bytes = Depends(source_request.raw_body)):
     store = request.app.state.store
     with store.transaction() as db:
         source = _find(store.read_config(), source_id)
@@ -238,12 +219,13 @@ def _receive(source_id: str, request: Request, body: bytes = Depends(_raw)):
             raise HTTPException(403, '事件源已停用')
         sensitive_fields = request.app.state.sensitive_fields
         if source['type'] in _PARSERS:
-            row = db.execute('SELECT secret FROM auth.source_secrets WHERE source_id=?', (source_id,)).fetchone()
-            if not row:
+            secret = source_credentials.read_gitea(db, source_id)
+            if secret is None:
                 raise HTTPException(503, '事件源凭据不可用')
-            event = _PARSERS[source['type']](request.headers, body, row['secret'])
+            event = _PARSERS[source['type']](request.headers, body, secret)
         else:
-            event, sensitive = _from_adapter(request, db, source, body)
+            adapter = _adapter(source, request.app.state.source_adapters)
+            event, sensitive = source_request.parse_adapter(adapter, db, source, request.headers, body)
             sensitive_fields = [*sensitive_fields, *sensitive]
         receipt = events.accept(db, source_id, event, sensitive_fields, source_type=source['type'], body=body)
     request.state.trace_id = receipt['trace_id']

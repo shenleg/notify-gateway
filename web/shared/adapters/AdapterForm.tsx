@@ -9,32 +9,28 @@ export type Manifest = {
 };
 type Values = Record<string, string>;
 type Props = {
-  manifest: Manifest; initial?: Values; submit: string; busy: boolean;
+  manifest: Manifest; initial?: Values; initialName?: string; submit: string; busy: boolean;
   save: (name: string, settings: Values) => Promise<void>;
 };
 
-/** 按 manifest 生成实例表单；有 initial 时编辑。按钮由 submit 和 busy 控制，save 失败时保留输入并就地提示。 */
-export function AdapterForm({ manifest, initial, submit, busy, save }: Props) {
+/** 按 manifest 生成实例表单；编辑时传入原名称及普通设置，save 失败会保留输入并提示。 */
+export function AdapterForm({ manifest, initial, initialName, submit, busy, save }: Props) {
   const [error, setError] = useState('');
-  const [saved, setSaved] = useState(false);
-  return <form className="adapter-form" onInput={() => setSaved(false)} onSubmit={async event => {
+  return <form className="adapter-form" onSubmit={async event => {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
     const settings = readAdapterSettings(data, manifest);
     setError('');
-    setSaved(false);
     try {
-      await save(String(data.get('name') || ''), settings);
-      form.reset();
-      setSaved(true);
+      await save(String(data.get('name')), settings);
+      if (initialName === undefined) form.reset();
     } catch (err) { setError((err as Error).message); }
   }}>
-    {!initial && <label>实例名称<input name="name" required maxLength={64} /></label>}
+    <label>实例名称<input name="name" defaultValue={initialName} required maxLength={64} /></label>
     <AdapterFields manifest={manifest} initial={initial} />
     <Button busy={busy}>{submit}</Button>
     {error && <span role="alert">{error}</span>}
-    {initial && saved && <span role="status" className="success">设置已保存</span>}
   </form>;
 }
 

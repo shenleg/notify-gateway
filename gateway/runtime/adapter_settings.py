@@ -35,6 +35,12 @@ def read(db: sqlite3.Connection, kind: str, instance: dict, manifest: Manifest) 
     return values
 
 
+def read_credentials(db: sqlite3.Connection, kind: str, instance: dict, manifest: Manifest) -> dict[str, str]:
+    """返回实例中仍由 manifest 声明为敏感的已存字段，不要求普通设置完整；读取或授权错误透传。"""
+    values = _current(db, kind, instance, manifest)
+    return {key: values[key] for key in manifest.sensitive_fields if key in values}
+
+
 def update(db: sqlite3.Connection, kind: str, instance: dict, manifest: Manifest,
            changes: dict[str, str]) -> None:
     """将 changes 合并至 kind 下的 instance 并按 manifest 分离存储；校验或落盘异常透传。"""

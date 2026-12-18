@@ -252,7 +252,7 @@ def test_authentication_and_field_errors(serve, tmp_path):
 
 
 def test_browser_mapping_and_tracking(serve, tmp_path):
-    """窄屏配置入站字段映射，验证账号数组保存后可在事件记录中查看。"""
+    """窄屏下重新编辑入站名称和字段映射，原凭据仍可接收并按新映射处理事件。"""
     with serve() as client, sync_playwright() as playwright:
         _login(client, tmp_path)
         browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
@@ -274,14 +274,23 @@ def test_browser_mapping_and_tracking(serve, tmp_path):
         card = page.get_by_role('article', name='构建平台')
         expect(card.get_by_text('已停用')).to_be_visible()
         expect(secret).to_have_value('')
-        card.get_by_text('编辑字段映射').click()
-        expect(card.get_by_label('认证凭据')).to_have_value('')
-        expect(card.get_by_label('业务标识路径')).to_have_value('meta.change')
-        card.get_by_label('业务标识路径').fill('change_id')
+        address = card.locator('.catalog-description').inner_text()
+        card.get_by_role('button', name='编辑').click()
+        editor = page.get_by_role('dialog', name='编辑事件源')
+        expect(editor.get_by_label('实例名称')).to_have_value('构建平台')
+        expect(editor.get_by_label('认证凭据', exact=True)).to_have_value('')
+        editor.get_by_role('button', name='查看当前凭据').click()
+        expect(editor.get_by_role('textbox', name='当前认证凭据', exact=True)).to_have_value(_KEY)
+        editor.get_by_role('button', name='隐藏当前凭据').click()
+        expect(editor.get_by_label('业务标识路径')).to_have_value('meta.change')
+        editor.get_by_label('实例名称').fill('新版构建平台')
+        editor.get_by_label('业务标识路径').fill('change_id')
         mapping = _MAPPING | {'fields': _MAPPING['fields'] | {'recipients': {'path': 'to_users'}}}
-        card.get_by_label('业务字段映射').fill(json.dumps(mapping['fields']))
-        card.get_by_role('button', name='保存映射').click()
-        expect(card.get_by_text('映射已保存')).to_be_visible()
+        editor.get_by_label('业务字段映射').fill(json.dumps(mapping['fields']))
+        editor.get_by_role('button', name='保存事件源').click()
+        card = page.get_by_role('article', name='新版构建平台')
+        expect(card.get_by_text('事件源已保存')).to_be_visible()
+        expect(card.get_by_text(address, exact=True)).to_be_visible()
         card.get_by_role('button', name='启用').click()
         expect(card.get_by_text('已启用')).to_be_visible()
         expect(card).to_contain_text('data.build.owner')

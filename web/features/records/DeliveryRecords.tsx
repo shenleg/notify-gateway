@@ -31,7 +31,7 @@ const unavailable: Record<string, string> = {
   nwt_receipt_check: '请先核对收件侧', transport_acknowledged: '已有传输确认',
   success: '已成功', cancelled: '已取消', pending: '待发送', sending: '发送中',
   retry_scheduled: '等待自动重试', missing: '任务不存在', recovery_hold: '恢复后待核对',
-  notification_closed: '通知已关闭', recovery_confirmed: '已完成恢复确认的一次尝试',
+  notification_closed: '通知已关闭', recovery_confirmed: '已完成恢复确认的一次尝试', channel_missing: '原投递渠道已不存在',
 };
 
 /** 显示全部最近任务或 traceId 对应的事件任务；revision 变化时刷新，失败时就地提示。 */
@@ -94,7 +94,9 @@ export function DeliveryRecords({ traceId, revision }: { traceId?: string; revis
       {task.recovery_status && <p>备份时：{outcomes[task.recovery_status] || task.recovery_status}。</p>}
       {task.status === 'recovery_hold' && <>
         <p>原机可能已发送，不会自动重发。请按投递标识核对接收端记录。</p>
-        <button className="plain" disabled={busy || !!loadError || task.control_mode === 'closed' || task.resend_blocked_reason === 'nwt_receipt_check'} onClick={() => setRecovery(task)}>再次尝试此任务</button>
+        <button className="plain" disabled={busy || !!loadError || task.control_mode === 'closed' ||
+          ['nwt_receipt_check', 'channel_missing'].includes(task.resend_blocked_reason ?? '')}
+          onClick={() => setRecovery(task)}>再次尝试此任务</button>
       </>}
       <div className="resend-actions">
         {task.resend_blocked_reason === null
