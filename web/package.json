@@ -2,7 +2,7 @@
   "name": "notify-gateway-web",
   "private": true,
   "scripts": {
-    "build": "tsc --noEmit --strict --target ES2022 --module ESNext --moduleResolution bundler --jsx react-jsx app/main.tsx && esbuild app/main.tsx --bundle --jsx=automatic --minify --outfile=dist/main.js && tailwindcss -i app/app.css -o dist/app.css --minify"
+    "build": "tsc --noEmit --strict --target ES2022 --module ESNext --moduleResolution bundler --jsx react-jsx app/main.tsx && esbuild app/main.tsx --bundle --jsx=automatic --minify --outfile=dist/main.js && tailwindcss -i app/app.css -o dist/app.css --minify && cp app/favicon.svg dist/favicon.svg"
   },
   "dependencies": {
     "@radix-ui/react-alert-dialog": "1.2.4",

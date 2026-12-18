@@ -1,0 +1,6 @@
+<!-- 浏览器标签页图标，沿用后台品牌标识的转发图形与配色。 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <rect width="24" height="24" rx="5" fill="#244d54" />
+  <path d="M3 6h10m-3-3 3 3-3 3M3 18h10m-3-3 3 3-3 3M16 6h2a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-2M3 12h15"
+        fill="none" stroke="#b8f1ec" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

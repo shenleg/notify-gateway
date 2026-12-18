@@ -25,12 +25,18 @@ def call(path, body=None, method=None):
 
 first = sys.argv[1] == 'first'
 with browser.open(origin, timeout=5) as response:
-    resources = re.findall(r'(?:src|href)="([^"]+)"', response.read().decode())
+    html = response.read().decode()
+# 初始化和登录前也要提供标签页图标，并且离线镜像必须能以图片类型加载它。
+favicon = re.search(r'<link\b[^>]*\brel="icon"[^>]*\bhref="([^"]+)"', html)
+assert favicon, '首页未声明 favicon'
+resources = re.findall(r'(?:src|href)="([^"]+)"', html)
 assert any(path.endswith('.js') for path in resources)
 assert any(path.endswith('.css') for path in resources)
 for path in resources:
     assert path.startswith('/assets/')
     with browser.open(origin + path, timeout=5) as response:
+        if path == favicon[1]:
+            assert response.headers.get_content_type() == 'image/svg+xml'
         assert response.read()
 
 account = {'username': 'sample', 'password': 'Fictitious-Password-123'}
