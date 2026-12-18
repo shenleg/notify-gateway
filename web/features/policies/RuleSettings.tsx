@@ -13,22 +13,43 @@ export function RuleSettings({ route, index, sources, people, groups, editor, on
 }) {
   const change = (values: Partial<Draft>) => editor.change(route.key, values);
   const choices = editor.choicesFor(route);
+  const idError = editor.ruleIdError(route);
   return <Drawer open title={`第 ${index + 1} 条规则设置`} closeLabel="关闭设置" onClose={onClose}>
     <fieldset className="rule-settings" disabled={editor.busy}>
       <legend className="sr-only">第 {index + 1} 条规则</legend>
       <p className="rule-settings-note">修改保留在草稿中，点击「保存所有规则」后生效。</p>
       <div className="route-fields">
-        <label>规则标识<input required value={route.id} maxLength={128} onChange={e => change({ id: e.target.value })} /></label>
+        <div className="grid content-start gap-1">
+          <label>规则名称<input value={route.name ?? ''} maxLength={128} aria-describedby="rule-name-hint"
+            onChange={e => change({ name: e.target.value })} /></label>
+          <small id="rule-name-hint">可重名；留空时显示规则标识。</small>
+        </div>
+        <div className="grid content-start gap-1">
+          <div className="flex items-baseline gap-1">
+            <label htmlFor="rule-id">规则标识</label>{' '}
+            <span aria-hidden="true" className="text-xs font-normal text-muted">必填</span>
+          </div>
+          <input id="rule-id" required value={route.id} maxLength={128} onChange={e => change({ id: e.target.value })}
+            aria-invalid={!!idError || undefined} aria-describedby={idError ? 'rule-id-error' : undefined} />
+          {idError && <p id="rule-id-error" role="alert" className="m-0">{idError}</p>}
+        </div>
         <label>规则来源<select required value={route.source_id} onChange={e => change({ source_id: e.target.value })}>
           {sources.map(s => <option key={s.id} value={s.id}>{s.name}{!s.enabled && '（已停用）'}</option>)}
         </select></label>
-        <label>事件类型<input required value={route.event_type} placeholder="build.failed" onChange={e => change({ event_type: e.target.value })} /></label>
+        <div className="grid content-start gap-1">
+          <div className="flex items-baseline gap-1">
+            <label htmlFor="rule-event-type">事件类型</label>{' '}
+            <span aria-hidden="true" className="text-xs font-normal text-muted">必填</span>
+          </div>
+          <input id="rule-event-type" required value={route.event_type} placeholder="build.failed"
+            onChange={e => change({ event_type: e.target.value })} />
+        </div>
         <label>消息模板<select value={route.template_id} onChange={e => change({ template_id: e.target.value })}>
           <option value="">按事件类型选用默认模板</option>
           {choices.templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
         </select></label>
       </div>
-      {editor.issue?.route?.key === route.key && <p role="alert">{editor.issue.message}</p>}
+      {editor.issue?.route?.key === route.key && editor.issue.message !== idError && <p role="alert">{editor.issue.message}</p>}
       <label>组合条件（JSON）<textarea rows={4} spellCheck={false} value={route.conditions}
         onChange={e => change({ conditions: e.target.value })} /></label>
       <details className="route-help">

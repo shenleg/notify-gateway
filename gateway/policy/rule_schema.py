@@ -10,9 +10,10 @@ from .targets import DynamicPerson, FixedPerson, GroupChat
 
 
 class Rule(BaseModel, extra='forbid'):
-    """由来源、事件类型、筛选条件和投递选项构造一条规则；非法字段抛出 ValidationError。"""
+    """定义可选展示名称、事件匹配和投递选项；非法字段抛出 ValidationError。"""
 
     id: str = Field(pattern=r'^[\w.-]+$', max_length=128)
+    name: str | None = Field(default=None, max_length=128)
     enabled: bool = Field(default=False, strict=True)
     source_id: str = Field(pattern=r'\S')
     event_type: str = Field(pattern=r'\S')

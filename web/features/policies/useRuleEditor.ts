@@ -19,6 +19,19 @@ function groupRoutes(routes: Draft[]) {
   return groups;
 }
 
+const duplicateIdMessage = '规则标识重复，同一网关内必须唯一';
+
+function findDuplicateIds(routes: Draft[]) {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const { id } of routes) {
+    if (!id) continue;
+    if (seen.has(id)) duplicates.add(id);
+    seen.add(id);
+  }
+  return duplicates;
+}
+
 const emptyRoute: Route = {
   id: '', enabled: false, source_id: '', event_type: '', conditions: [], channel_ids: [], template_id: '', stop: false,
 };
@@ -42,7 +55,7 @@ export function useRuleEditor() {
 
 /**
  * 从 initial 建立有序草稿；templates 和 channels 用于计算每条规则可选项。
- * 返回编辑、保存动作与反馈；readRules 遇无效条件 JSON 会抛错，保存失败就地记录。
+ * 返回编辑、保存动作与反馈；readRules 遇重名或无效条件 JSON 会抛错，保存失败就地记录。
  */
 export function useOrderedRules(initial: Route[], templates: RuleTemplate[], channels: Instance[]) {
   const sequence = useRef(initial.length);
@@ -54,6 +67,7 @@ export function useOrderedRules(initial: Route[], templates: RuleTemplate[], cha
   const [notice, setNotice] = useState('');
   const [issue, setIssue] = useState<RuleIssue>();
   const groups = groupRoutes(routes);
+  const duplicateIds = findDuplicateIds(routes);
   const savedGroups = groupRoutes(saved);
   const dirtySources = [...new Set([...groups.keys(), ...savedGroups.keys()])].filter(source => {
     const current = groups.get(source) ?? [];
@@ -133,9 +147,20 @@ export function useOrderedRules(initial: Route[], templates: RuleTemplate[], cha
     };
   }
 
+  function ruleIdError(route: Draft) {
+    return duplicateIds.has(route.id) ? duplicateIdMessage : undefined;
+  }
+
   function readRules(drafts = routes): Route[] {
-    return drafts.map(({ key, conditions, ...route }, index) => {
-      try { return { ...route, conditions: JSON.parse(conditions.trim() || '[]') }; }
+    const duplicates = drafts === routes ? duplicateIds : findDuplicateIds(drafts);
+    if (duplicates.size) {
+      const conflicts = drafts.filter(route => duplicates.has(route.id));
+      // 优先定位造成冲突的新增或重命名规则，而不是已经生效的同名规则。
+      const edited = conflicts.find(route => !saved.some(item => item.key === route.key && item.id === route.id));
+      throw new DraftError(duplicateIdMessage, edited ?? conflicts[0]);
+    }
+    return drafts.map(({ key, name, conditions, ...route }, index) => {
+      try { return { ...route, name: name?.trim() || undefined, conditions: JSON.parse(conditions.trim() || '[]') }; }
       catch { throw new DraftError('组合条件不是有效的 JSON', drafts[index]); }
     });
   }
@@ -161,5 +186,5 @@ export function useOrderedRules(initial: Route[], templates: RuleTemplate[], cha
   }
 
   return { routes, groups, dirtySources, busy, notice, issue, add, addExample, remove, move, change, toggleChannel,
-    addTarget, updateTarget, removeTarget, choicesFor, readRules, save };
+    addTarget, updateTarget, removeTarget, choicesFor, ruleIdError, readRules, save };
 }

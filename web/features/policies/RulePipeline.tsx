@@ -8,6 +8,10 @@ const resultLabel = {
   closed: '投递已关闭', skipped: '未执行',
 } satisfies Record<RuleMatchResult['status'] | 'skipped', string>;
 
+function ruleTitle(route: Draft) {
+  return route.name?.trim() || route.id || '未命名规则';
+}
+
 /** 按顺序呈现当前来源的 routes；有有效模拟 results 时标记节点，onMove 接收组内索引，onOpen 接收草稿标识。 */
 export function RulePipeline({ routes, busy, results, onMove, onOpen }: {
   routes: Draft[]; busy: boolean; results?: RuleMatchResult[]; onMove: (from: number, to: number) => void;
@@ -21,7 +25,7 @@ export function RulePipeline({ routes, busy, results, onMove, onOpen }: {
   function move(from: number, to: number) {
     if (from === to) return;
     onMove(from, to);
-    setAnnouncement(`${routes[from].id || '未命名规则'}已移到第 ${to + 1} 位`);
+    setAnnouncement(`${ruleTitle(routes[from])}已移到第 ${to + 1} 位`);
   }
 
   return <>
@@ -29,7 +33,7 @@ export function RulePipeline({ routes, busy, results, onMove, onOpen }: {
       <div className="rule-flow-entry"><ArrowDown aria-hidden="true" /> {results ? '本次模拟' : '事件进入'}</div>
       <ol className="rule-flow" aria-label="规则匹配顺序">
         {routes.map((route, index) => {
-          const title = route.id || '未命名规则';
+          const title = ruleTitle(route);
           const tone = !route.enabled ? 'off' : route.stop ? 'stop' : 'on';
           const result = byId.get(route.id);
           // 模拟先跳过已停用规则，命中停止规则后不再返回余下启用规则的结果。

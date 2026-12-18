@@ -12,7 +12,7 @@ export type Target = { kind: 'fixed_person'; person_id: string }
   | { kind: 'group_chat'; alias: string }
   | { kind: 'dynamic_person'; field: string; include_actor?: boolean };
 export type Route = {
-  id: string; enabled: boolean; source_id: string; event_type: string;
+  id: string; name?: string; enabled: boolean; source_id: string; event_type: string;
   conditions: unknown; channel_ids: string[]; template_id: string; stop: boolean; targets?: Target[];
 };
 export type Draft = Omit<Route, 'conditions'> & { key: number; conditions: string };

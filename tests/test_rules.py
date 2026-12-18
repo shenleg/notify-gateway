@@ -27,10 +27,10 @@ def test_edit_ordered_rules(serve, tmp_path):
         _login(client, tmp_path)
         assert client.get(_RULES).raise_for_status().json() == []
         binding = _bind(client, url)
-        rules = [_rule(binding, id='ops', enabled=False), _rule(binding)]
+        rules = [_rule(binding, id='ops', name='主分支通知', enabled=False), _rule(binding, name='主分支通知')]
         assert client.put(_RULES, json=rules).raise_for_status().json() == rules
-        for change in [{'id': 'ops'}, {'source_id': 'bad'}, {'event_type': ''}, {'channel_ids': []},
-                       {'channel_ids': ['bad']}, {'token': 'secret'}, {'stop': 'true'},
+        for change in [{'id': 'ops', 'name': '另一个名称'}, {'source_id': 'bad'}, {'event_type': ''}, {'channel_ids': []},
+                       {'channel_ids': ['bad']}, {'token': 'secret'}, {'stop': 'true'}, {'name': '通' * 129},
                        {'template_id': 'missing-template'}, {'template_id': 'gitea-push', 'event_type': 'build.failed'}]:
             assert client.put(_RULES, json=[rules[0], rules[1] | change]).status_code == 422
         text = (tmp_path / 'config/gateway.yaml').read_text()
