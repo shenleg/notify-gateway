@@ -5,7 +5,7 @@ export type History = { trace_id: string; type: string; repository?: string; rec
 
 export type RuleTemplate = {
   id: string; name: string; event_type?: string; target_field?: string; channel_type?: string;
-  rule_example?: { conditions: unknown };
+  source_type?: string; rule_example?: { conditions: unknown };
 };
 
 export type Target = { kind: 'fixed_person'; person_id: string }

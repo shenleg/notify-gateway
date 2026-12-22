@@ -1,5 +1,7 @@
 """提供内置消息模板使用的虚构预览事件。"""
 
+from . import jenkins_examples
+
 
 _SAMPLE = {'actor': 'alice', 'source_id': 'demo', 'occurred_at': None}
 _BRANCHES = {'source_branch': 'feature/save', 'target_branch': 'release/1.x'}
@@ -31,6 +33,7 @@ def builtin_samples(templates: list[dict]) -> dict:
             'data': {'comment': {'body': '请核对日志'}},
         },
         'event-summary': _SAMPLE | {'type': 'build.failed', 'event_id': 'build:42', 'data': {'build': 42}},
+        **jenkins_examples.template_samples(),
     }
     for template in templates:
         kind = template.get('event_type')

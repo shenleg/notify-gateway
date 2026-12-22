@@ -83,16 +83,16 @@ Jenkins 构建阶段：{{ data.build.phase }}
 {% endfor %}{% endif %}
 ```
 
-镜像不预置 Jenkins 规则或模板。请在后台创建规则、选择事件类型和目标并绑定上述模板，先以测试目标验证再启用。
+在「消息模板 → 模板库」可以预览或复制四个内置 Jenkins 阶段模板。在「通知规则」选中 Jenkins 事件源后，从「从示例创建」选择阶段，即可生成绑定对应模板的未启用草稿。草稿默认不加过滤条件、不选投递渠道；请按需设置条件、渠道和目标，验证后再启用。只想收到一条构建结束通知时，选择「构建完成」或「构建最终完成」其中一个即可。
 
 ## 4. 核对接收
 
-启用实例后，在测试环境使用配置在该实例上的测试用户名、密码和实例 ID 发送一条上报：
+启用实例后，在测试环境使用配置在该实例上的测试用户名、密码和实例 ID 发送一条上报。插件 JSON 将作业字段和 `build` 放在顶层，没有 `job` 包装；`data.job` 是网关规范化后的字段：
 
 ```sh
 curl --user jenkins-user --header 'Content-Type: application/json' \
   --data-binary @- 'http://gateway.example.test/hooks/<实例ID>' <<'JSON'
-{"job":{"name":"demo-app","url":"job/demo-app/","build":{"number":12,"phase":"COMPLETED","status":"SUCCESS","timestamp":1730000000123}}}
+{"name":"demo-app","url":"job/demo-app/","build":{"number":12,"phase":"COMPLETED","status":"SUCCESS","timestamp":1730000000123}}
 JSON
 ```
 

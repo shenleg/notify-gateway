@@ -42,6 +42,19 @@ def test_builtin_examples(serve, tmp_path):
             expected[f'gitea-pull-request-{event}'] = (
                 f'【{name}】alice · lab/game #9 修复存档{_BRANCH_LINES}{before_link}\n{_PR_LINK}{after_link}'
             )
+        build_url = 'https://ci.example.test/job/demo-app/12/'
+        for phase, name in [('queued', '排队'), ('started', '开始'), ('completed', '完成'), ('finalized', '最终完成')]:
+            key = f'jenkins-build-{phase}'
+            sample = samples[key]
+            assert sample['type'] == f'jenkins.build.{phase}' and sample['actor'] is None
+            finished = phase in ('completed', 'finalized')
+            assert sample['data']['build']['status'] == ('SUCCESS' if finished else None)
+            expected[key] = f'【Jenkins 构建{name}】demo-app #12'
+            if finished:
+                expected[key] += '\n结果：SUCCESS\n分支：origin/main'
+            expected[key] += f'\n链接：{build_url}'
+            if finished:
+                expected[key] += f'\n产物：target/app.jar（archive） {build_url}artifact/target/app.jar'
         assert samples.keys() == {item['id'] for item in library} == expected.keys()
         for item in library:
             key = item['id']

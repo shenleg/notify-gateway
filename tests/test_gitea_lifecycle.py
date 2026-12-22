@@ -112,7 +112,8 @@ def test_lifecycle_bindings(serve, tmp_path):
         assert client.get(_RULES).status_code == 401
         _login(client, tmp_path)
         templates = client.get(_TEMPLATES).raise_for_status().json()
-        examples = [entry for entry in templates if entry.get('event_type') and entry['id'] != 'gitea-push']
+        examples = [entry for entry in templates
+                    if entry.get('event_type', '').startswith('gitea.') and entry['id'] != 'gitea-push']
         assert {entry['name'] for entry in examples} == {
             'PR 创建', 'PR 关闭', 'PR 重新打开', 'PR 合并', 'Issue 创建', 'Issue 关闭', 'Issue 指派',
             '请求评审', '评审批准', '评审要求修改', '评审仅评论', 'Issue 指派个人提醒', 'Issue 关闭个人提醒',

@@ -98,10 +98,10 @@ def _optional_texts(value, path: str) -> list[str] | None:
 def _artifacts(value) -> dict[str, dict[str, str]] | None:
     if value is None:
         return None
-    source = _object(value, 'job.build.artifacts')
+    source = _object(value, 'build.artifacts')
     result = {}
     for name, locations in source.items():
-        path = 'job.build.artifacts'
+        path = 'build.artifacts'
         _required_text(name, path)
         result[name] = {_required_text(location, path): _required_text(link, path)
                         for location, link in _object(locations, path).items()}
@@ -113,7 +113,7 @@ def _occurred_at(timestamp: int) -> str:
         value = datetime.fromtimestamp(timestamp // 1000, tz=timezone.utc)
         value += timedelta(milliseconds=timestamp % 1000)
     except (OverflowError, OSError, ValueError):
-        raise InvalidField('job.build.timestamp') from None
+        raise InvalidField('build.timestamp') from None
     return value.isoformat(timespec='milliseconds')
 
 
@@ -123,50 +123,50 @@ def parse(request: SourceRequest) -> SourceEvent:
     media_type = request.headers.get('content-type', '').partition(';')[0].strip().lower()
     if media_type != 'application/json':
         raise InvalidField('Content-Type')
-    payload = _payload(request.body)
-    job = _object(payload.get('job'), 'job')
-    job_name = _required_text(job.get('name'), 'job.name')
-    job_url = _required_text(job.get('url'), 'job.url')
-    display_name = _optional_text(job.get('display_name'), 'job.display_name')
-    build = _object(job.get('build'), 'job.build')
-    number = _required_int(build.get('number'), 'job.build.number')
-    phase = _required_text(build.get('phase'), 'job.build.phase')
+    # JSON 直接序列化 JobState，不带 XML 的根节点包装。
+    job = _payload(request.body)
+    job_name = _required_text(job.get('name'), 'name')
+    job_url = _required_text(job.get('url'), 'url')
+    display_name = _optional_text(job.get('display_name'), 'display_name')
+    build = _object(job.get('build'), 'build')
+    number = _required_int(build.get('number'), 'build.number')
+    phase = _required_text(build.get('phase'), 'build.phase')
     if phase not in _PHASES:
-        raise InvalidField('job.build.phase')
-    timestamp = _required_int(build.get('timestamp'), 'job.build.timestamp')
-    status = _optional_text(build.get('status'), 'job.build.status')
-    scm_source = {} if build.get('scm') is None else _object(build.get('scm'), 'job.build.scm')
+        raise InvalidField('build.phase')
+    timestamp = _required_int(build.get('timestamp'), 'build.timestamp')
+    status = _optional_text(build.get('status'), 'build.status')
+    scm_source = {} if build.get('scm') is None else _object(build.get('scm'), 'build.scm')
     scm = {
-        'url': _optional_text(scm_source.get('url'), 'job.build.scm.url'),
-        'branch': _optional_text(scm_source.get('branch'), 'job.build.scm.branch'),
-        'commit': _optional_text(scm_source.get('commit'), 'job.build.scm.commit'),
-        'changes': _optional_texts(scm_source.get('changes'), 'job.build.scm.changes'),
-        'culprits': _optional_texts(scm_source.get('culprits'), 'job.build.scm.culprits'),
+        'url': _optional_text(scm_source.get('url'), 'build.scm.url'),
+        'branch': _optional_text(scm_source.get('branch'), 'build.scm.branch'),
+        'commit': _optional_text(scm_source.get('commit'), 'build.scm.commit'),
+        'changes': _optional_texts(scm_source.get('changes'), 'build.scm.changes'),
+        'culprits': _optional_texts(scm_source.get('culprits'), 'build.scm.culprits'),
     }
     data = {
         'job': {'name': job_name, 'display_name': display_name, 'url': job_url},
         'build': {
             'number': number,
-            'queue_id': _optional_int(build.get('queue_id'), 'job.build.queue_id'),
+            'queue_id': _optional_int(build.get('queue_id'), 'build.queue_id'),
             'phase': phase,
             'status': status,
-            'url': _optional_text(build.get('url'), 'job.build.url'),
-            'full_url': _optional_text(build.get('full_url'), 'job.build.full_url'),
+            'url': _optional_text(build.get('url'), 'build.url'),
+            'full_url': _optional_text(build.get('full_url'), 'build.full_url'),
             'timestamp': timestamp,
-            'duration': _optional_int(build.get('duration'), 'job.build.duration'),
-            'notes': _optional_text(build.get('notes'), 'job.build.notes'),
+            'duration': _optional_int(build.get('duration'), 'build.duration'),
+            'notes': _optional_text(build.get('notes'), 'build.notes'),
         },
         'scm': scm,
     }
     if build.get('test_summary') is not None:
-        summary = _object(build.get('test_summary'), 'job.build.test_summary')
+        summary = _object(build.get('test_summary'), 'build.test_summary')
         data['test_summary'] = {
-            'total': _optional_int(summary.get('total'), 'job.build.test_summary.total'),
-            'failed': _optional_int(summary.get('failed'), 'job.build.test_summary.failed'),
-            'passed': _optional_int(summary.get('passed'), 'job.build.test_summary.passed'),
-            'skipped': _optional_int(summary.get('skipped'), 'job.build.test_summary.skipped'),
+            'total': _optional_int(summary.get('total'), 'build.test_summary.total'),
+            'failed': _optional_int(summary.get('failed'), 'build.test_summary.failed'),
+            'passed': _optional_int(summary.get('passed'), 'build.test_summary.passed'),
+            'skipped': _optional_int(summary.get('skipped'), 'build.test_summary.skipped'),
             'failed_tests': _optional_texts(summary.get('failed_tests'),
-                                            'job.build.test_summary.failed_tests'),
+                                            'build.test_summary.failed_tests'),
         }
     artifacts = _artifacts(build.get('artifacts'))
     if artifacts is not None:

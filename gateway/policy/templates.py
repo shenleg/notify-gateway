@@ -11,7 +11,7 @@ from gateway.delivery import channels
 from gateway.processing import events
 from gateway.records.logs import redact
 from gateway.runtime.config_schema import ConfigError
-from . import gitea_examples, template_samples, template_text
+from . import gitea_examples, jenkins_examples, template_samples, template_text
 from .template_text import TemplateError
 
 admin = APIRouter(prefix='/templates')
@@ -37,6 +37,7 @@ _BUILTINS = [
     {'id': 'event-summary', 'name': '通用事件摘要',
      'body': '{{ type }} · {{ actor | default("未知操作人") }} · {{ event_id }}'},
     *gitea_examples.template_examples(),
+    *jenkins_examples.template_examples(),
 ]
 
 # 正文上限容纳多段通知，限制每次预览和配置校验的解析开销。

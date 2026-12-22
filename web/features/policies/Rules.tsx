@@ -27,7 +27,7 @@ function SourceRules({ source, current, editor, templates, channels, onOpen }: {
           <Plus aria-hidden="true" />添加路由规则</Button>} />
       {source ? <>
         <div className="rule-tools">
-          <RuleExamples templates={templates} add={example => onOpen(editor.addExample(sourceId, example))} disabled={busy} />
+          <RuleExamples templates={templates} sourceType={source.type} add={example => onOpen(editor.addExample(sourceId, example))} disabled={busy} />
         </div>
         {current.length ? <>
           <RulePipeline routes={current} busy={busy} results={simulation.current?.plan.results}

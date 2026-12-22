@@ -96,10 +96,10 @@ else:
     [event] = [item for item in call('/api/admin/events') if item['source_id'] == source['id']]
     assert event['trace_id'] == receipt['trace_id'] and event['data']['build']['owner'] == 'bob'
     jenkins_body = json.dumps({
-        'job': {'name': 'offline-job', 'display_name': '离线作业', 'url': 'job/offline-job/',
-                'build': {'number': 1, 'phase': 'COMPLETED', 'status': 'SUCCESS',
-                          'timestamp': 1730000000123, 'url': 'job/offline-job/1/',
-                          'full_url': 'https://ci.example.test/job/offline-job/1/'}},
+        'name': 'offline-job', 'display_name': '离线作业', 'url': 'job/offline-job/',
+        'build': {'number': 1, 'phase': 'COMPLETED', 'status': 'SUCCESS',
+                  'timestamp': 1730000000123, 'url': 'job/offline-job/1/',
+                  'full_url': 'https://ci.example.test/job/offline-job/1/'},
     }, ensure_ascii=False).encode()
     authorization = 'Basic ' + base64.b64encode(b'fixture-user:fictional-offline-password').decode()
     jenkins_hook = Request(origin + '/hooks/' + jenkins['id'], jenkins_body, {

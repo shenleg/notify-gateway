@@ -8,7 +8,7 @@
   "cases": [
     {
       "name": "完整构建完成事件",
-      "body": "{\"job\":{\"name\":\"demo-app\",\"display_name\":\"示例应用\",\"url\":\"job/team/demo-app/\",\"build\":{\"full_url\":\"https://ci.example.test/job/team/demo-app/12/\",\"number\":12,\"queue_id\":3456,\"timestamp\":1730000000123,\"duration\":48210,\"phase\":\"COMPLETED\",\"status\":\"SUCCESS\",\"url\":\"job/team/demo-app/12/\",\"scm\":{\"url\":\"git@example.test:team/demo-app.git\",\"branch\":\"origin/main\",\"commit\":\"0123456789abcdef0123456789abcdef01234567\",\"changes\":[\"src/main.py\"],\"culprits\":[\"alice\",\"bob\"]},\"parameters\":{\"BRANCH\":\"main\"},\"log\":\"Started by user alice\\n\",\"notes\":\"release=1.2.3\",\"test_summary\":{\"total\":10,\"failed\":1,\"passed\":8,\"skipped\":1,\"failed_tests\":[\"tests.test_app.should_work\"]},\"artifacts\":{\"target/app.jar\":{\"archive\":\"https://ci.example.test/job/team/demo-app/12/artifact/target/app.jar\"}}}}}",
+      "body": "{\"name\":\"demo-app\",\"display_name\":\"示例应用\",\"url\":\"job/team/demo-app/\",\"build\":{\"full_url\":\"https://ci.example.test/job/team/demo-app/12/\",\"number\":12,\"queue_id\":3456,\"timestamp\":1730000000123,\"duration\":48210,\"phase\":\"COMPLETED\",\"status\":\"SUCCESS\",\"url\":\"job/team/demo-app/12/\",\"scm\":{\"url\":\"git@example.test:team/demo-app.git\",\"branch\":\"origin/main\",\"commit\":\"0123456789abcdef0123456789abcdef01234567\",\"changes\":[\"src/main.py\"],\"culprits\":[\"alice\",\"bob\"]},\"parameters\":{\"BRANCH\":\"main\"},\"log\":\"Started by user alice\\n\",\"notes\":\"release=1.2.3\",\"test_summary\":{\"total\":10,\"failed\":1,\"passed\":8,\"skipped\":1,\"failed_tests\":[\"tests.test_app.should_work\"]},\"artifacts\":{\"target/app.jar\":{\"archive\":\"https://ci.example.test/job/team/demo-app/12/artifact/target/app.jar\"}}}}",
       "headers": {
         "authorization": "Basic amVua2lucy11c2VyOmZpY3Rpb25hbC1qZW5raW5zLXBhc3N3b3Jk",
         "content-type": "application/json;charset=UTF-8"
@@ -31,7 +31,7 @@
     },
     {
       "name": "同一事件重投",
-      "body": "{\"job\":{\"name\":\"demo-app\",\"display_name\":\"示例应用\",\"url\":\"job/team/demo-app/\",\"build\":{\"full_url\":\"https://ci.example.test/job/team/demo-app/12/\",\"number\":12,\"queue_id\":3456,\"timestamp\":1730000000123,\"duration\":48210,\"phase\":\"COMPLETED\",\"status\":\"SUCCESS\",\"url\":\"job/team/demo-app/12/\",\"scm\":{\"url\":\"git@example.test:team/demo-app.git\",\"branch\":\"origin/main\",\"commit\":\"0123456789abcdef0123456789abcdef01234567\",\"changes\":[\"src/main.py\"],\"culprits\":[\"alice\",\"bob\"]},\"parameters\":{\"BRANCH\":\"main\",\"REQUEST_ID\":\"retry-request-2\"},\"log\":\"Retry delivery\\n\",\"notes\":\"release=1.2.3\",\"test_summary\":{\"total\":10,\"failed\":1,\"passed\":8,\"skipped\":1,\"failed_tests\":[\"tests.test_app.should_work\"]},\"artifacts\":{\"target/app.jar\":{\"archive\":\"https://ci.example.test/job/team/demo-app/12/artifact/target/app.jar\"}}}}}",
+      "body": "{\"name\":\"demo-app\",\"display_name\":\"示例应用\",\"url\":\"job/team/demo-app/\",\"build\":{\"full_url\":\"https://ci.example.test/job/team/demo-app/12/\",\"number\":12,\"queue_id\":3456,\"timestamp\":1730000000123,\"duration\":48210,\"phase\":\"COMPLETED\",\"status\":\"SUCCESS\",\"url\":\"job/team/demo-app/12/\",\"scm\":{\"url\":\"git@example.test:team/demo-app.git\",\"branch\":\"origin/main\",\"commit\":\"0123456789abcdef0123456789abcdef01234567\",\"changes\":[\"src/main.py\"],\"culprits\":[\"alice\",\"bob\"]},\"parameters\":{\"BRANCH\":\"main\",\"REQUEST_ID\":\"retry-request-2\"},\"log\":\"Retry delivery\\n\",\"notes\":\"release=1.2.3\",\"test_summary\":{\"total\":10,\"failed\":1,\"passed\":8,\"skipped\":1,\"failed_tests\":[\"tests.test_app.should_work\"]},\"artifacts\":{\"target/app.jar\":{\"archive\":\"https://ci.example.test/job/team/demo-app/12/artifact/target/app.jar\"}}}}",
       "headers": {
         "authorization": "Basic amVua2lucy11c2VyOmZpY3Rpb25hbC1qZW5raW5zLXBhc3N3b3Jk",
         "content-type": "application/json;charset=UTF-8"
@@ -54,7 +54,7 @@
     },
     {
       "name": "排队阶段缺少可选字段",
-      "body": "{\"job\":{\"name\":\"folder/job\",\"url\":\"job/team/folder/job/\",\"build\":{\"number\":7,\"phase\":\"QUEUED\",\"timestamp\":1730000100000}}}",
+      "body": "{\"name\":\"folder/job\",\"url\":\"job/team/folder/job/\",\"build\":{\"number\":7,\"phase\":\"QUEUED\",\"timestamp\":1730000100000}}",
       "headers": {
         "authorization": "Basic amVua2lucy11c2VyOmZpY3Rpb25hbC1qZW5raW5zLXBhc3N3b3Jk",
         "content-type": "application/json;charset=UTF-8"
@@ -74,7 +74,7 @@
     },
     {
       "name": "开始阶段尚无结果",
-      "body": "{\"job\":{\"name\":\"folder/job\",\"url\":\"job/team/folder/job/\",\"build\":{\"number\":7,\"phase\":\"STARTED\",\"timestamp\":1730000200000}}}",
+      "body": "{\"name\":\"folder/job\",\"url\":\"job/team/folder/job/\",\"build\":{\"number\":7,\"phase\":\"STARTED\",\"timestamp\":1730000200000}}",
       "headers": {
         "authorization": "Basic amVua2lucy11c2VyOmZpY3Rpb25hbC1qZW5raW5zLXBhc3N3b3Jk",
         "content-type": "application/json;charset=UTF-8"
@@ -94,7 +94,7 @@
     },
     {
       "name": "最终完成阶段",
-      "body": "{\"job\":{\"name\":\"demo-app\",\"display_name\":\"示例应用\",\"url\":\"job/team/demo-app/\",\"build\":{\"number\":12,\"phase\":\"FINALIZED\",\"timestamp\":1730000010000,\"status\":\"SUCCESS\",\"url\":\"job/team/demo-app/12/\"}}}",
+      "body": "{\"name\":\"demo-app\",\"display_name\":\"示例应用\",\"url\":\"job/team/demo-app/\",\"build\":{\"number\":12,\"phase\":\"FINALIZED\",\"timestamp\":1730000010000,\"status\":\"SUCCESS\",\"url\":\"job/team/demo-app/12/\"}}",
       "headers": {
         "authorization": "Basic amVua2lucy11c2VyOmZpY3Rpb25hbC1qZW5raW5zLXBhc3N3b3Jk",
         "content-type": "application/json;charset=UTF-8"
@@ -114,7 +114,7 @@
     },
     {
       "name": "手动再次通知使用新时间",
-      "body": "{\"job\":{\"name\":\"demo-app\",\"display_name\":\"示例应用\",\"url\":\"job/team/demo-app/\",\"build\":{\"full_url\":\"https://ci.example.test/job/team/demo-app/12/\",\"number\":12,\"queue_id\":3456,\"timestamp\":1730000020000,\"duration\":48210,\"phase\":\"COMPLETED\",\"status\":\"SUCCESS\",\"url\":\"job/team/demo-app/12/\",\"scm\":{\"url\":\"git@example.test:team/demo-app.git\",\"branch\":\"origin/main\",\"commit\":\"0123456789abcdef0123456789abcdef01234567\",\"changes\":[\"src/main.py\"],\"culprits\":[\"alice\",\"bob\"]},\"parameters\":{\"BRANCH\":\"main\"},\"log\":\"Started by user alice\\n\",\"notes\":\"manual notify\",\"test_summary\":{\"total\":10,\"failed\":1,\"passed\":8,\"skipped\":1,\"failed_tests\":[\"tests.test_app.should_work\"]},\"artifacts\":{\"target/app.jar\":{\"archive\":\"https://ci.example.test/job/team/demo-app/12/artifact/target/app.jar\"}}}}}",
+      "body": "{\"name\":\"demo-app\",\"display_name\":\"示例应用\",\"url\":\"job/team/demo-app/\",\"build\":{\"full_url\":\"https://ci.example.test/job/team/demo-app/12/\",\"number\":12,\"queue_id\":3456,\"timestamp\":1730000020000,\"duration\":48210,\"phase\":\"COMPLETED\",\"status\":\"SUCCESS\",\"url\":\"job/team/demo-app/12/\",\"scm\":{\"url\":\"git@example.test:team/demo-app.git\",\"branch\":\"origin/main\",\"commit\":\"0123456789abcdef0123456789abcdef01234567\",\"changes\":[\"src/main.py\"],\"culprits\":[\"alice\",\"bob\"]},\"parameters\":{\"BRANCH\":\"main\"},\"log\":\"Started by user alice\\n\",\"notes\":\"manual notify\",\"test_summary\":{\"total\":10,\"failed\":1,\"passed\":8,\"skipped\":1,\"failed_tests\":[\"tests.test_app.should_work\"]},\"artifacts\":{\"target/app.jar\":{\"archive\":\"https://ci.example.test/job/team/demo-app/12/artifact/target/app.jar\"}}}}",
       "headers": {
         "authorization": "Basic amVua2lucy11c2VyOmZpY3Rpb25hbC1qZW5raW5zLXBhc3N3b3Jk",
         "content-type": "application/json;charset=UTF-8"
@@ -137,7 +137,7 @@
     },
     {
       "name": "错误密码",
-      "body": "{\"job\":{\"name\":\"demo-app\",\"display_name\":\"示例应用\",\"url\":\"job/team/demo-app/\",\"build\":{\"full_url\":\"https://ci.example.test/job/team/demo-app/12/\",\"number\":12,\"queue_id\":3456,\"timestamp\":1730000000123,\"duration\":48210,\"phase\":\"COMPLETED\",\"status\":\"SUCCESS\",\"url\":\"job/team/demo-app/12/\",\"scm\":{\"url\":\"git@example.test:team/demo-app.git\",\"branch\":\"origin/main\",\"commit\":\"0123456789abcdef0123456789abcdef01234567\",\"changes\":[\"src/main.py\"],\"culprits\":[\"alice\",\"bob\"]},\"parameters\":{\"BRANCH\":\"main\"},\"log\":\"Started by user alice\\n\",\"notes\":\"release=1.2.3\",\"test_summary\":{\"total\":10,\"failed\":1,\"passed\":8,\"skipped\":1,\"failed_tests\":[\"tests.test_app.should_work\"]},\"artifacts\":{\"target/app.jar\":{\"archive\":\"https://ci.example.test/job/team/demo-app/12/artifact/target/app.jar\"}}}}}",
+      "body": "{\"name\":\"demo-app\",\"display_name\":\"示例应用\",\"url\":\"job/team/demo-app/\",\"build\":{\"full_url\":\"https://ci.example.test/job/team/demo-app/12/\",\"number\":12,\"queue_id\":3456,\"timestamp\":1730000000123,\"duration\":48210,\"phase\":\"COMPLETED\",\"status\":\"SUCCESS\",\"url\":\"job/team/demo-app/12/\",\"scm\":{\"url\":\"git@example.test:team/demo-app.git\",\"branch\":\"origin/main\",\"commit\":\"0123456789abcdef0123456789abcdef01234567\",\"changes\":[\"src/main.py\"],\"culprits\":[\"alice\",\"bob\"]},\"parameters\":{\"BRANCH\":\"main\"},\"log\":\"Started by user alice\\n\",\"notes\":\"release=1.2.3\",\"test_summary\":{\"total\":10,\"failed\":1,\"passed\":8,\"skipped\":1,\"failed_tests\":[\"tests.test_app.should_work\"]},\"artifacts\":{\"target/app.jar\":{\"archive\":\"https://ci.example.test/job/team/demo-app/12/artifact/target/app.jar\"}}}}",
       "headers": {
         "authorization": "Basic amVua2lucy11c2VyOmZpY3Rpb25hbC13cm9uZw==",
         "content-type": "application/json;charset=UTF-8"
@@ -156,33 +156,33 @@
     },
     {
       "name": "缺少作业地址",
-      "body": "{\"job\":{\"name\":\"missing-url\",\"build\":{\"number\":1,\"phase\":\"COMPLETED\",\"timestamp\":1730000000123}}}",
+      "body": "{\"name\":\"missing-url\",\"build\":{\"number\":1,\"phase\":\"COMPLETED\",\"timestamp\":1730000000123}}",
       "headers": {
         "authorization": "Basic amVua2lucy11c2VyOmZpY3Rpb25hbC1qZW5raW5zLXBhc3N3b3Jk",
         "content-type": "application/json;charset=UTF-8"
       },
       "expect": "field",
-      "field": "job.url"
+      "field": "url"
     },
     {
       "name": "非法构建阶段",
-      "body": "{\"job\":{\"name\":\"bad-phase\",\"url\":\"job/bad/\",\"build\":{\"number\":1,\"phase\":\"NONE\",\"timestamp\":1730000000123}}}",
+      "body": "{\"name\":\"bad-phase\",\"url\":\"job/bad/\",\"build\":{\"number\":1,\"phase\":\"NONE\",\"timestamp\":1730000000123}}",
       "headers": {
         "authorization": "Basic amVua2lucy11c2VyOmZpY3Rpb25hbC1qZW5raW5zLXBhc3N3b3Jk",
         "content-type": "application/json;charset=UTF-8"
       },
       "expect": "field",
-      "field": "job.build.phase"
+      "field": "build.phase"
     },
     {
       "name": "构建号类型错误",
-      "body": "{\"job\":{\"name\":\"bad-type\",\"url\":\"job/bad-type/\",\"build\":{\"number\":\"1\",\"phase\":\"COMPLETED\",\"timestamp\":1730000000123}}}",
+      "body": "{\"name\":\"bad-type\",\"url\":\"job/bad-type/\",\"build\":{\"number\":\"1\",\"phase\":\"COMPLETED\",\"timestamp\":1730000000123}}",
       "headers": {
         "authorization": "Basic amVua2lucy11c2VyOmZpY3Rpb25hbC1qZW5raW5zLXBhc3N3b3Jk",
         "content-type": "application/json;charset=UTF-8"
       },
       "expect": "field",
-      "field": "job.build.number"
+      "field": "build.number"
     }
   ]
 }

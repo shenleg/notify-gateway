@@ -14,28 +14,26 @@ USER = 'jenkins-user'
 PASSWORD = 'fictional-jenkins-password'
 TIMESTAMP = 1730000000123
 _BASE = {
-    'job': {
-        'name': 'demo-app', 'display_name': '示例应用', 'url': 'job/team/demo-app/',
-        'build': {
-            'full_url': 'https://ci.example.test/job/team/demo-app/12/',
-            'number': 12, 'queue_id': 3456, 'timestamp': TIMESTAMP,
-            'duration': 48210, 'phase': 'COMPLETED', 'status': 'SUCCESS',
-            'url': 'job/team/demo-app/12/',
-            'scm': {
-                'url': 'git@example.test:team/demo-app.git', 'branch': 'origin/main',
-                'commit': '0123456789abcdef0123456789abcdef01234567',
-                'changes': ['src/main.py'], 'culprits': ['alice', 'bob'],
-            },
-            'parameters': {'BRANCH': 'main'}, 'log': 'Started by user alice\n',
-            'notes': 'release=1.2.3',
-            'test_summary': {
-                'total': 10, 'failed': 1, 'passed': 8, 'skipped': 1,
-                'failed_tests': ['tests.test_app.should_work'],
-            },
-            'artifacts': {'target/app.jar': {
-                'archive': 'https://ci.example.test/job/team/demo-app/12/artifact/target/app.jar',
-            }},
+    'name': 'demo-app', 'display_name': '示例应用', 'url': 'job/team/demo-app/',
+    'build': {
+        'full_url': 'https://ci.example.test/job/team/demo-app/12/',
+        'number': 12, 'queue_id': 3456, 'timestamp': TIMESTAMP,
+        'duration': 48210, 'phase': 'COMPLETED', 'status': 'SUCCESS',
+        'url': 'job/team/demo-app/12/',
+        'scm': {
+            'url': 'git@example.test:team/demo-app.git', 'branch': 'origin/main',
+            'commit': '0123456789abcdef0123456789abcdef01234567',
+            'changes': ['src/main.py'], 'culprits': ['alice', 'bob'],
         },
+        'parameters': {'BRANCH': 'main'}, 'log': 'Started by user alice\n',
+        'notes': 'release=1.2.3',
+        'test_summary': {
+            'total': 10, 'failed': 1, 'passed': 8, 'skipped': 1,
+            'failed_tests': ['tests.test_app.should_work'],
+        },
+        'artifacts': {'target/app.jar': {
+            'archive': 'https://ci.example.test/job/team/demo-app/12/artifact/target/app.jar',
+        }},
     },
 }
 
@@ -73,7 +71,7 @@ def _create(client, *, enabled=True, password=PASSWORD):
 def _phase_payload(phase, *, status=True, timestamp=TIMESTAMP):
     """基于完整虚构报文切换阶段，可选省略构建结果。"""
     payload = deepcopy(_BASE)
-    build = payload['job']['build']
+    build = payload['build']
     build['phase'] = phase
     build['timestamp'] = timestamp
     if not status:
@@ -150,25 +148,25 @@ def test_phases_dedupe_manual_notify_and_instances(serve, tmp_path, jenkins_adap
             assert event['data']['build']['phase'] == phase
             assert event['data']['build']['status'] == ('SUCCESS' if has_status else None)
         replay = deepcopy(_BASE)
-        replay['job']['build']['log'] = 'different retry log\n'
-        replay['job']['build']['parameters']['REQUEST'] = 'retry-2'
+        replay['build']['log'] = 'different retry log\n'
+        replay['build']['parameters']['REQUEST'] = 'retry-2'
         duplicate = _post(client, one, replay)
         assert duplicate.raise_for_status().json() == {'trace_id': receipts[2], 'duplicate': True}
         assert len(_records(client)) == 4
         manual = deepcopy(_BASE)
-        manual['job']['build']['timestamp'] += 1000
-        manual['job']['build']['notes'] = 'manual notify'
+        manual['build']['timestamp'] += 1000
+        manual['build']['notes'] = 'manual notify'
         fresh = _post(client, one, manual).raise_for_status().json()
         assert fresh['duplicate'] is False
         two_response = _post(client, two, _BASE, authorization=_basic(password='fictional-second-password'))
         assert two_response.status_code == 202 and two_response.json()['duplicate'] is False
         assert _post(client, two, _BASE).status_code == 401
         next_build = deepcopy(_BASE)
-        next_build['job']['build']['number'] += 1
+        next_build['build']['number'] += 1
         assert _post(client, one, next_build).raise_for_status().json()['duplicate'] is False
         folder_a, folder_b = deepcopy(_BASE), deepcopy(_BASE)
-        folder_a['job'] |= {'name': 'same', 'url': 'job/team/a/same/'}
-        folder_b['job'] |= {'name': 'same', 'url': 'job/team/b/same/'}
+        folder_a |= {'name': 'same', 'url': 'job/team/a/same/'}
+        folder_b |= {'name': 'same', 'url': 'job/team/b/same/'}
         for payload in (folder_a, folder_b):
             _post(client, one, payload).raise_for_status()
         records = _records(client)
@@ -190,20 +188,22 @@ def test_invalid_reports_optional_fields_and_raw_redaction(serve, tmp_path, jenk
             _post(client, source, raw=b'<build><phase>COMPLETED</phase></build>'),
             _post(client, source, raw=b'{"job":'),
             _post(client, source, []),
+            # 旧样例的 job 包装并不是插件 JSON，不能作为备用协议接受。
+            _post(client, source, {'job': _BASE}),
         ]
         no_url, bad_number, bad_culprits = (deepcopy(_BASE) for _ in range(3))
-        no_url['job'].pop('url')
-        bad_number['job']['build']['number'] = '12'
-        bad_culprits['job']['build']['scm']['culprits'] = 'alice'
+        no_url.pop('url')
+        bad_number['build']['number'] = '12'
+        bad_culprits['build']['scm']['culprits'] = 'alice'
         for payload in (no_url, _phase_payload('NONE'), bad_number, bad_culprits):
             invalid.append(_post(client, source, payload))
         wrong_type = _post(client, source, _BASE, content_type='text/plain')
         assert wrong_type.status_code == 422 and 'Content-Type' in wrong_type.text
         assert [response.status_code for response in invalid] == [422] * len(invalid)
-        assert 'job.url' in invalid[3].text and 'job.build.phase' in invalid[4].text
+        assert 'url 缺失或格式错误' in invalid[4].text and 'build.phase' in invalid[5].text
         assert not _records(client)
-        minimal = {'job': {'name': 'minimal', 'url': 'job/minimal/',
-                           'build': {'number': 1, 'phase': 'QUEUED', 'timestamp': TIMESTAMP}}}
+        minimal = {'name': 'minimal', 'url': 'job/minimal/',
+                   'build': {'number': 1, 'phase': 'QUEUED', 'timestamp': TIMESTAMP}}
         receipt = _post(client, source, minimal).raise_for_status().json()
         [record] = _records(client)
         assert record['data']['job']['display_name'] is None
@@ -213,15 +213,15 @@ def test_invalid_reports_optional_fields_and_raw_redaction(serve, tmp_path, jenk
         assert 'test_summary' not in record['data'] and 'artifacts' not in record['data']
         client.put('/api/admin/logs/settings', json={'sensitive_fields': ['log', 'parameters']}).raise_for_status()
         secret_payload = deepcopy(_BASE)
-        secret_payload['job']['build']['log'] = 'private-log-token'
-        secret_payload['job']['build']['parameters'] = {'TOKEN': 'private-param-token'}
-        secret_payload['job']['build']['timestamp'] += 999
+        secret_payload['build']['log'] = 'private-log-token'
+        secret_payload['build']['parameters'] = {'TOKEN': 'private-param-token'}
+        secret_payload['build']['timestamp'] += 999
         private_receipt = _post(client, source, secret_payload).raise_for_status().json()
         timeline = client.get(f'/api/admin/events/{private_receipt["trace_id"]}/timeline').raise_for_status()
         assert 'private-log-token' not in timeline.text and 'private-param-token' not in timeline.text
         assert timeline.json()['parsed']['data']['build']['notes'] == 'release=1.2.3'
         assert 'log' not in timeline.json()['parsed']['data']['build']
         assert 'parameters' not in timeline.json()['parsed']['data']['build']
-        assert timeline.json()['raw']['job']['build']['log'] == '***'
-        assert timeline.json()['raw']['job']['build']['parameters'] == '***'
+        assert timeline.json()['raw']['build']['log'] == '***'
+        assert timeline.json()['raw']['build']['parameters'] == '***'
         assert receipt['duplicate'] is False

@@ -71,7 +71,7 @@ def test_jenkins_rules_templates_and_dynamic_culprits(serve, tmp_path, jenkins_a
         }
         client.put(_RULES, json=[rule]).raise_for_status()
         payload = deepcopy(_BASE)
-        payload['job']['build']['scm']['culprits'].append('unmapped-person')
+        payload['build']['scm']['culprits'].append('unmapped-person')
         receipt = _post(client, source, payload).raise_for_status().json()
         _wait_mail(received, 2)
         by_recipient = {message['To']: message for _, recipients, message in received}
@@ -119,8 +119,8 @@ def test_optional_fields_and_defaults_do_not_block_webhook(serve, tmp_path, jenk
             'channel_ids': [channel], 'template_id': template['id'], 'stop': False,
         }
         client.put(_RULES, json=[rule]).raise_for_status()
-        payload = {'job': {'name': 'minimal', 'url': 'job/minimal/',
-                           'build': {'number': 1, 'phase': 'STARTED', 'timestamp': 1730000100000}}}
+        payload = {'name': 'minimal', 'url': 'job/minimal/',
+                   'build': {'number': 1, 'phase': 'STARTED', 'timestamp': 1730000100000}}
         _post(client, source, payload).raise_for_status()
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline and not received:
