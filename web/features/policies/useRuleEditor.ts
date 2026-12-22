@@ -137,7 +137,7 @@ export function useOrderedRules(initial: Route[], templates: RuleTemplate[], cha
     const channelType = templates.find(template => template.id === route.template_id)?.channel_type;
     const selected = channels.filter(channel => route.channel_ids.includes(channel.id));
     return {
-      templates: templates.filter(template => !template.event_type || route.event_type === template.event_type),
+      templates,
       // 已选渠道即使不符合新模板也须留在界面上，方便管理员主动取消。
       channels: channels.filter(channel => !channelType || channel.type === channelType || route.channel_ids.includes(channel.id)),
       channelType,

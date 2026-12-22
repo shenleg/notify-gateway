@@ -175,7 +175,7 @@ def test_missing_field_isolated(serve, tmp_path):
 
 
 def test_editor_and_binding(serve, tmp_path):
-    """浏览器从内置模板创建副本，切换预览数据、追踪错误、绑定规则并核对实收内容。"""
+    """浏览器验证模板编辑、规则完整选项、绑定校验及实收内容。"""
     with _receiver() as (url, received), serve() as client, sync_playwright() as playwright:
         _login(client, tmp_path)
         form = _bind(client, url)
@@ -221,7 +221,21 @@ def test_editor_and_binding(serve, tmp_path):
         expect(page.get_by_text('模板已保存')).to_be_visible()
         assert not received
         [copy] = yaml.safe_load((tmp_path / 'config/gateway.yaml').read_text())['templates']
+        option_values = '(options) => options.map(option => option.value)'
+        template_ids = page.get_by_label('模板库').locator('option').evaluate_all(option_values)
         page.get_by_role('link', name='通知规则').click()
+        page.get_by_role('button', name='添加路由规则').click()
+        draft = page.get_by_label('消息模板')
+        assert draft.locator('option').evaluate_all(option_values) == ['', *template_ids]
+        expect(draft).to_have_value('')
+        draft.select_option('gitea-pull-request-merged')
+        for event_type in ('gitea.pull_request.merged', 'gitea.push'):
+            page.get_by_label('事件类型', exact=True).fill(event_type)
+            assert draft.locator('option').evaluate_all(option_values) == ['', *template_ids]
+            expect(draft).to_have_value('gitea-pull-request-merged')
+        page.get_by_role('button', name='移除规则').click()
+        rejected = _save_push(client, form | {'template_id': 'gitea-pull-request-merged'})
+        assert rejected.status_code == 422 and '模板不适用于此事件类型' in rejected.text
         page.get_by_role('button', name='第 1 条规则设置：').click()
         rule = page.get_by_role('group', name='第 1 条规则', exact=True)
         expect(rule.get_by_label('规则标识')).to_have_value('push_rule')
