@@ -4,6 +4,8 @@ import { CatalogRow, PanelHeading } from '../../shared/ui/workspace';
 import { useEffect, useState } from 'react';
 import { api } from '../../shared/api/api';
 import { GiteaSourceForm } from './GiteaSourceForm';
+import { giteaReference } from './giteaReference';
+import { SourceReference } from './SourceReference';
 import { SourceCredentials } from './SourceCredentials';
 import { InboundForm, type Mapping } from './InboundForm';
 import { AdapterForm, type Manifest } from '../../shared/adapters/AdapterForm';
@@ -15,12 +17,6 @@ type Source = { id: string; type: string; name: string; enabled: boolean; settin
 type Fields = Record<string, string>;
 type SourceManifest = Manifest & { events: Fields; rule_fields: Fields; template_variables: Fields };
 type Catalog = { adapters: SourceManifest[]; errors: Fields };
-
-function Descriptions({ title, fields }: { title: string; fields: Fields }) {
-  return <div><strong>{title}</strong>
-    {Object.entries(fields).map(([key, description]) => <div key={key}><code>{key}</code> · {description}</div>)}
-  </div>;
-}
 
 /** 展示实例、接入说明和配置表单；无需参数，返回管理区域，请求错误就地提示。 */
 export function Sources() {
@@ -120,18 +116,13 @@ export function Sources() {
       {catalog.adapters.map(adapter => <section key={adapter.id} className="desk-panel sources" aria-label={adapter.name}>
         <PanelHeading title={`${adapter.name} · ${adapter.version}`} icon={Cable} />
         <p><code>{adapter.id}</code> · 接口 v{adapter.api_version} · 新实例默认停用</p>
-        <details>
-          <summary>字段与示例</summary>
-          <Descriptions title="支持事件" fields={adapter.events} />
-          <Descriptions title="规则字段" fields={adapter.rule_fields} />
-          <Descriptions title="模板变量" fields={adapter.template_variables} />
-          <pre>{JSON.stringify(adapter.example, null, 2)}</pre>
-        </details>
+        <SourceReference reference={adapter} />
         <AdapterForm manifest={adapter} submit="添加事件源" busy={busy}
           save={(name, settings) => save('admin/sources', 'POST', { name, type: adapter.id, settings })} />
       </section>)}
-      <section className="desk-panel sources">
+      <section className="desk-panel sources" aria-label="Gitea 事件源">
         <PanelHeading title="Gitea 事件源" icon={GitBranch} />
+        <SourceReference reference={giteaReference} />
         <GiteaSourceForm busy={busy} save={values => save('admin/sources', 'POST', { type: 'gitea', ...values })} />
       </section>
       <section className="desk-panel sources" aria-label="通用入站 Webhook">

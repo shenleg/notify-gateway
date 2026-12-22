@@ -261,7 +261,7 @@ def test_receive_storage_failure(serve, tmp_path):
 
 
 def test_source_form_and_records(serve, tmp_path):
-    """手机宽度下验证编辑、查看复制及换密，原地址仍可上报并追踪。"""
+    """手机宽度下验证接入说明、实例编辑及换密，原地址仍可上报并追踪。"""
     with serve() as client, sync_playwright() as playwright:
         _login(client, tmp_path)
         browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
@@ -273,6 +273,20 @@ def test_source_form_and_records(serve, tmp_path):
         page.get_by_label('密码', exact=True).fill(_ACCOUNT['password'])
         page.get_by_role('button', name='登录', exact=True).click()
         page.get_by_role('link', name='事件源', exact=True).click(timeout=4000)
+        setup = page.get_by_role('region', name='Gitea 事件源', exact=True)
+        reference = setup.get_by_text('字段与示例', exact=True)
+        example = setup.locator('pre')
+        expect(reference).to_be_visible()
+        expect(example).to_be_hidden()
+        reference.click()
+        for text in ('支持事件', '规则字段', '模板变量', 'gitea.pull_request.merged', 'data.head_commit.message'):
+            expect(setup.get_by_text(text, exact=True)).to_be_visible()
+        expect(example).to_be_visible()
+        sample = json.loads(example.inner_text())
+        assert sample['type'] == 'gitea.push' and sample['branch'] == 'main'
+        assert sample['data']['ref'] == 'refs/heads/main'
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        assert client.get(_SOURCES).raise_for_status().json() == []
         for name, secret in [('研发', _SECRET), ('测试', 'fictional-source-beta')]:
             page.get_by_label('实例名称', exact=True).fill(name, timeout=4000)
             page.get_by_label('Webhook 密钥', exact=True).fill(secret)
