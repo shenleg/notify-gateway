@@ -40,7 +40,9 @@ def test_downloaded_inbound_webhook_guide(serve, tmp_path):
         package = client.get('/api/admin/development/package').raise_for_status().content
         with ZipFile(io.BytesIO(package)) as archive:
             guide = archive.read(guide_path).decode()
+            jenkins = archive.read('docs/adapters/jenkins-notification.md').decode()
         assert version['documents'][0] == {'title': '通用入站 Webhook 接入指南', 'text': guide}
+        assert {'title': 'Jenkins 通知接入指南', 'text': jenkins} in version['documents']
         types, fields, example_receipt = [json.loads(block) for block in re.findall(r'```json\n(.*?)\n```', guide, re.S)]
         body = re.search(r"<<'JSON'\n(.*?)\nJSON\n", guide, re.S).group(1).encode()
         token = 'fictional-guide-key'

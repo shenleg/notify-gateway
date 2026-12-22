@@ -25,9 +25,11 @@ _PASSWORD = 'fictional-smtp-password'
 
 
 def _data_line(stream):
-    """读取消息行，到 SMTP 结束标记或 EOF 时返回空字节；I/O 异常透传。"""
+    """读取 SMTP DATA 的一行并解转义前导点；结束标记或 EOF 返回空字节，I/O 异常透传。"""
     line = stream.readline()
-    return b'' if line == b'.\r\n' else line
+    if line == b'.\r\n':
+        return b''
+    return line[1:] if line.startswith(b'..') else line
 
 
 @contextmanager

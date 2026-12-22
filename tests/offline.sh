@@ -33,6 +33,10 @@ for stage in first installed recreate; do
     export COMPOSE_PROJECT_NAME="$project-$stage"
     if [ "$stage" = installed ]; then
         cp -R examples/sources "$GATEWAY_ADAPTERS/"
+        mkdir -p "$GATEWAY_ADAPTERS/sources/jenkins-conflict"
+        cp examples/sources/build/adapter.py "$GATEWAY_ADAPTERS/sources/jenkins-conflict/adapter.py"
+        sed 's/"id": "build"/"id": "jenkins-notification"/' \
+            examples/sources/build/manifest.json > "$GATEWAY_ADAPTERS/sources/jenkins-conflict/manifest.json"
     fi
     compose up --no-build --pull never --wait --wait-timeout 45
     test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$(compose ps -q gateway)")" = none

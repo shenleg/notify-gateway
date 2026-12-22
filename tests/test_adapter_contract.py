@@ -68,6 +68,16 @@ def test_source_contract():
         assert f'PASS {name}' in result.stdout
 
 
+def test_jenkins_source_contract():
+    """内置 Jenkins 适配器的四阶段、重投、手动再次通知和字段错误可在 CLI 中独立验证。"""
+    result = _check('source', Path(__file__).resolve().parents[1] / 'builtin-adapters/sources/jenkins-notification')
+    assert result.returncode == 0, result.stderr
+    for name in ('完整构建完成事件', '同一事件重投', '排队阶段缺少可选字段',
+                 '开始阶段尚无结果', '最终完成阶段', '手动再次通知使用新时间',
+                 '错误密码', 'XML 报文拒绝', '缺少作业地址', '非法构建阶段', '构建号类型错误'):
+        assert f'PASS {name}' in result.stdout
+
+
 @pytest.mark.parametrize(('section', 'path', 'accepted'), [
     ('rule_fields', 'data.build.name', True),
     ('template_variables', 'data.build.name', True),

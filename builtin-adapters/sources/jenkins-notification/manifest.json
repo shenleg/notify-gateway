@@ -1,0 +1,131 @@
+{
+  "id": "jenkins-notification",
+  "name": "Jenkins 通知",
+  "version": "1.0.0",
+  "api_version": 1,
+  "settings": {
+    "username": {
+      "label": "用户名"
+    },
+    "password": {
+      "label": "密码",
+      "sensitive": true
+    }
+  },
+  "events": {
+    "jenkins.build.queued": "Jenkins 构建排队",
+    "jenkins.build.started": "Jenkins 构建开始",
+    "jenkins.build.completed": "Jenkins 构建完成",
+    "jenkins.build.finalized": "Jenkins 构建最终完成"
+  },
+  "rule_fields": {
+    "data.job.name": "作业名称",
+    "data.job.display_name": "作业显示名称",
+    "data.job.url": "作业 URL",
+    "data.build.number": "构建号",
+    "data.build.queue_id": "队列标识",
+    "data.build.phase": "构建阶段",
+    "data.build.status": "构建结果",
+    "data.build.url": "构建相对链接",
+    "data.build.full_url": "构建完整链接",
+    "data.build.timestamp": "阶段时间（毫秒）",
+    "data.build.duration": "构建耗时（毫秒）",
+    "data.build.notes": "构建备注",
+    "data.scm.url": "代码库地址",
+    "data.scm.branch": "分支原始名称",
+    "data.scm.commit": "提交标识",
+    "data.scm.changes": "变更文件列表",
+    "data.scm.culprits": "提交人账号列表",
+    "data.test_summary.total": "测试总数",
+    "data.test_summary.failed": "失败测试数",
+    "data.test_summary.passed": "通过测试数",
+    "data.test_summary.skipped": "跳过测试数",
+    "data.test_summary.failed_tests": "失败测试名称列表",
+    "data.artifacts": "产物链接映射（文件名 → 位置 → URL）"
+  },
+  "template_variables": {
+    "event_id": "事件标识",
+    "type": "事件类型",
+    "occurred_at": "阶段发生时间（ISO 8601）",
+    "data.job.name": "作业名称",
+    "data.job.display_name": "作业显示名称",
+    "data.job.url": "作业 URL",
+    "data.build.number": "构建号",
+    "data.build.queue_id": "队列标识",
+    "data.build.phase": "构建阶段",
+    "data.build.status": "构建结果",
+    "data.build.url": "构建相对链接",
+    "data.build.full_url": "构建完整链接",
+    "data.build.timestamp": "阶段时间（毫秒）",
+    "data.build.duration": "构建耗时（毫秒）",
+    "data.build.notes": "构建备注",
+    "data.scm.url": "代码库地址",
+    "data.scm.branch": "分支原始名称",
+    "data.scm.commit": "提交标识",
+    "data.scm.changes": "变更文件列表",
+    "data.scm.culprits": "提交人账号列表",
+    "data.test_summary.total": "测试总数",
+    "data.test_summary.failed": "失败测试数",
+    "data.test_summary.passed": "通过测试数",
+    "data.test_summary.skipped": "跳过测试数",
+    "data.test_summary.failed_tests": "失败测试名称列表",
+    "data.artifact_links": "产物链接列表（遍历 name、location、url）"
+  },
+  "example": {
+    "event_id": "0ddf5e6c3f77174dcb1817956dfdd641684f5616e8f234bbc4bbab725ef016c4",
+    "type": "jenkins.build.completed",
+    "occurred_at": "2024-10-27T03:33:20.123+00:00",
+    "actor": null,
+    "data": {
+      "job": {
+        "name": "demo-app",
+        "display_name": "示例应用",
+        "url": "job/team/demo-app/"
+      },
+      "build": {
+        "number": 12,
+        "queue_id": 3456,
+        "phase": "COMPLETED",
+        "status": "SUCCESS",
+        "url": "job/team/demo-app/12/",
+        "full_url": "https://ci.example.test/job/team/demo-app/12/",
+        "timestamp": 1730000000123,
+        "duration": 48210,
+        "notes": "release=1.2.3"
+      },
+      "scm": {
+        "url": "git@example.test:team/demo-app.git",
+        "branch": "origin/main",
+        "commit": "0123456789abcdef0123456789abcdef01234567",
+        "changes": [
+          "src/main.py"
+        ],
+        "culprits": [
+          "alice",
+          "bob"
+        ]
+      },
+      "test_summary": {
+        "total": 10,
+        "failed": 1,
+        "passed": 8,
+        "skipped": 1,
+        "failed_tests": [
+          "tests.test_app.should_work"
+        ]
+      },
+      "artifacts": {
+        "target/app.jar": {
+          "archive": "https://ci.example.test/job/team/demo-app/12/artifact/target/app.jar"
+        }
+      },
+      "artifact_links": [
+        {
+          "name": "target/app.jar",
+          "location": "archive",
+          "url": "https://ci.example.test/job/team/demo-app/12/artifact/target/app.jar"
+        }
+      ]
+    }
+  }
+}

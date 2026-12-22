@@ -1,5 +1,6 @@
 """由 offline.sh 在无网络的应用容器中从回环 HTTP 入口验收导入和重建。"""
 
+import base64
 import hmac
 import json
 import re
@@ -62,17 +63,29 @@ assert sum(e['action'] == 'setup' and e['success'] for e in call('/api/admin/aud
 sources = '/api/admin/sources'
 catalog = call(sources + '/adapters')
 if first:
-    assert not catalog['adapters']
+    assert [adapter['id'] for adapter in catalog['adapters']] == ['jenkins-notification']
+    assert not catalog['errors'] and call(sources) == []
 else:
-    assert not catalog['errors'] and catalog['adapters'][0]['id'] == 'build'
+    assert [adapter['id'] for adapter in catalog['adapters']] == ['jenkins-notification', 'build']
+    assert set(catalog['errors']) == {'jenkins-conflict'}
+    assert '内置' in catalog['errors']['jenkins-conflict']
     installing = sys.argv[1] == 'installed'
     key = 'fictional-offline-test'
     if installing:
         source = call(sources, {'type': 'build', 'name': '离线构建', 'settings': {'site': 'qa', 'signing': key}})
         assert not source['enabled']
         call(sources + '/' + source['id'], {'enabled': True}, 'PATCH')
-    [source] = call(sources)
+        jenkins = call(sources, {'type': 'jenkins-notification', 'name': '离线 Jenkins',
+                                 'settings': {'username': 'fixture-user',
+                                              'password': 'fictional-offline-password'}})
+        assert not jenkins['enabled'] and 'password' not in str(jenkins)
+        call(sources + '/' + jenkins['id'], {'enabled': True}, 'PATCH')
+    all_sources = call(sources)
+    source = next(item for item in all_sources if item['type'] == 'build')
+    jenkins = next(item for item in all_sources if item['type'] == 'jenkins-notification')
     assert source['enabled'] and source['settings'] == {'site': 'qa'}
+    assert jenkins['enabled'] and jenkins['settings'] == {'username': 'fixture-user'}
+    assert 'fictional-offline-password' not in str(all_sources)
     body = Path('/adapters/sources/build/sample.json').read_bytes()
     signature = hmac.digest(key.encode(), body, 'sha256').hex()
     hook = Request(origin + '/hooks/' + source['id'], body, {'X-Build-Signature': signature})
@@ -80,9 +93,26 @@ else:
         assert response.status == 202
         receipt = json.load(response)
     assert receipt['duplicate'] is not installing
-    [event] = call('/api/admin/events')
+    [event] = [item for item in call('/api/admin/events') if item['source_id'] == source['id']]
     assert event['trace_id'] == receipt['trace_id'] and event['data']['build']['owner'] == 'bob'
-    print(sys.argv[1], event['type'], event['trace_id'], 'duplicate:', receipt['duplicate'])
+    jenkins_body = json.dumps({
+        'job': {'name': 'offline-job', 'display_name': '离线作业', 'url': 'job/offline-job/',
+                'build': {'number': 1, 'phase': 'COMPLETED', 'status': 'SUCCESS',
+                          'timestamp': 1730000000123, 'url': 'job/offline-job/1/',
+                          'full_url': 'https://ci.example.test/job/offline-job/1/'}},
+    }, ensure_ascii=False).encode()
+    authorization = 'Basic ' + base64.b64encode(b'fixture-user:fictional-offline-password').decode()
+    jenkins_hook = Request(origin + '/hooks/' + jenkins['id'], jenkins_body, {
+        'Content-Type': 'application/json;charset=UTF-8', 'Authorization': authorization})
+    with browser.open(jenkins_hook, timeout=5) as response:
+        assert response.status == 202
+        jenkins_receipt = json.load(response)
+    assert jenkins_receipt['duplicate'] is not installing
+    jenkins_event = next(item for item in call('/api/admin/events')
+                         if item['trace_id'] == jenkins_receipt['trace_id'])
+    assert jenkins_event['type'] == 'jenkins.build.completed' and jenkins_event['actor'] is None
+    print(sys.argv[1], event['type'], receipt['trace_id'], jenkins_event['type'],
+          jenkins_receipt['trace_id'], 'duplicate:', receipt['duplicate'], jenkins_receipt['duplicate'])
 
 assert call('/health/live') == {'alive': True}
 assert call('/health/ready') == {'ready': True, 'config': 'ok', 'storage': 'ok', 'processor': 'ok'}

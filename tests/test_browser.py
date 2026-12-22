@@ -108,7 +108,8 @@ def test_admin_browses_and_downloads_matching_development_package(serve, tmp_pat
         expect(page.get_by_text('# 离线开发与安装', exact=False)).to_be_visible()
         page.get_by_role('button', name='契约测试').click()
         expect(page.get_by_text('--network none', exact=False)).to_be_visible()
-        for title, heading in [('来源开发指南', '# 开发来源适配器'), ('领域术语', '# 内网消息通知网关'),
+        for title, heading in [('Jenkins 通知接入指南', '# 接入 Jenkins 通知'),
+                               ('来源开发指南', '# 开发来源适配器'), ('领域术语', '# 内网消息通知网关'),
                                ('常见问题', '# 常见问题')]:
             page.get_by_role('button', name=title, exact=True).click()
             expect(page.get_by_text(heading, exact=False)).to_be_visible()
@@ -126,7 +127,8 @@ def test_admin_browses_and_downloads_matching_development_package(serve, tmp_pat
             assert set(archive.namelist()) == {
                 'release.json', 'README.md', 'AGENTS.md', 'docs/adapters/contract.md', 'requirements.txt',
                 'gateway/adapter_sdk.py', 'gateway/adapter_contract.py', 'gateway/field_paths.py',
-                'docs/adapters/inbound-webhook.md', 'docs/adapters/source-guide.md',
+                'docs/adapters/inbound-webhook.md', 'docs/adapters/jenkins-notification.md',
+                'docs/adapters/source-guide.md',
                 'GLOSSARY.md', 'docs/adapters/faq.md',
                 'examples/sources/build/adapter.py', 'examples/sources/build/manifest.json',
                 'examples/sources/build/contract.json', 'examples/sources/build/sample.json',
@@ -139,8 +141,8 @@ def test_admin_browses_and_downloads_matching_development_package(serve, tmp_pat
             root = Path(__file__).resolve().parents[1]
             for name in ('requirements.txt', 'gateway/adapter_sdk.py', 'gateway/adapter_contract.py',
                          'gateway/field_paths.py', 'docs/adapters/contract.md',
-                         'docs/adapters/inbound-webhook.md', 'docs/adapters/source-guide.md',
-                         'docs/adapters/faq.md'):
+                         'docs/adapters/inbound-webhook.md', 'docs/adapters/jenkins-notification.md',
+                         'docs/adapters/source-guide.md', 'docs/adapters/faq.md'):
                 assert archive.read(name) == (root / name).read_bytes()
             assert archive.read('GLOSSARY.md') == (root / 'docs/adapters/release/GLOSSARY.md').read_bytes()
         assert all(url.startswith(origin + '/') for url in requested)

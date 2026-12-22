@@ -40,7 +40,7 @@
 归档保持以下相对路径，不含核心应用、运行数据或依赖二进制：
 
 - `release.json`（镜像发行指纹和接口版本）、`README.md`（离线开发与安装）、`AGENTS.md`（代码助手指引）
-- `docs/adapters/inbound-webhook.md`（HTTP 上报）、`docs/adapters/contract.md`（本文）、`docs/adapters/source-guide.md`（来源开发）、`docs/adapters/faq.md`（常见问题）、`GLOSSARY.md`（术语）
+- `docs/adapters/inbound-webhook.md`（HTTP 上报）、`docs/adapters/jenkins-notification.md`（Jenkins 通知）、`docs/adapters/contract.md`（本文）、`docs/adapters/source-guide.md`（来源开发）、`docs/adapters/faq.md`（常见问题）、`GLOSSARY.md`（术语）
 - `gateway/field_paths.py`（契约检查使用的共享字段路径）
 - `gateway/adapter_sdk.py`（接口与类型）和 `gateway/adapter_contract.py`（独立命令）
 - `examples/sources/build/`、`examples/channels/robot/`（可运行示例与虚构夹具）
