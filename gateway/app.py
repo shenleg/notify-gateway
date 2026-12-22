@@ -15,11 +15,11 @@ from gateway.ingress import sources
 from gateway.policy import legacy_rules, notification_controls, people, rule_routes, rule_schema, targets, templates
 from gateway.processing import events, replay, worker
 from gateway.records import logs, overview, retention, trace
-from gateway.runtime import auth, config, development
+from gateway.runtime import adapter_registry, auth, config, development
 from gateway.runtime.config_schema import ConfigError
 from gateway.runtime.store import Store
 from . import instance_routes
-from .adapter_sdk import ChannelManifest, SourceManifest, discover
+from .adapter_sdk import ChannelManifest, SourceManifest
 
 
 class _Settings(BaseModel, extra='forbid', str_strip_whitespace=True):
@@ -31,12 +31,16 @@ def create_app() -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=worker.lifespan)
     store = app.state.store = Store(Path(os.getenv('GATEWAY_HOME', 'runtime')), migrate_config=legacy_rules.migrate)
 
-    # 首次读取配置也要校验已安装的外置实例，发现必须先于初始化事务。
-    root = Path(os.getenv('GATEWAY_ADAPTERS', '/adapters'))
-    app.state.source_adapters, app.state.source_errors = discover(
-        root / 'sources', SourceManifest, 'parse', sources.BUILTINS)
-    app.state.channel_adapters, app.state.channel_errors = discover(
-        root / 'channels', ChannelManifest, 'send', {'webhook', 'smtp', 'nwt'})
+    # 首次读取配置也要校验已安装的实例，发现必须先于初始化事务。
+    builtin = Path(os.getenv('GATEWAY_BUILTIN_ADAPTERS', '/app/adapters'))
+    external = Path(os.getenv('GATEWAY_ADAPTERS', '/adapters'))
+    source_registry = adapter_registry.load(
+        builtin / 'sources', external / 'sources', SourceManifest, 'parse', sources.BUILTINS, '来源')
+    channel_registry = adapter_registry.load(
+        builtin / 'channels', external / 'channels', ChannelManifest, 'send',
+        {'webhook', 'smtp', 'nwt'}, '渠道')
+    app.state.source_adapters, app.state.source_errors = source_registry.adapters, source_registry.errors
+    app.state.channel_adapters, app.state.channel_errors = channel_registry.adapters, channel_registry.errors
     for kind in app.state.channel_adapters:
         store.register_instance('channels', kind, external_channels.Config.model_validate)
     store.register_config_check(lambda value, db: external_channels.check(value, db, app.state.channel_adapters))
@@ -132,8 +136,7 @@ def create_app() -> FastAPI:
     admin.include_router(trace.admin)
     admin.include_router(replay.admin)
     hooks.include_router(sources.hooks)
-    logs.install(app, [f'外置来源 {folder} · {error}' for folder, error in app.state.source_errors.items()]
-                 + [f'外置渠道 {folder} · {error}' for folder, error in app.state.channel_errors.items()])
+    logs.install(app, source_registry.diagnostics + channel_registry.diagnostics)
     admin.include_router(logs.admin)
     admin.include_router(retention.admin)
 
